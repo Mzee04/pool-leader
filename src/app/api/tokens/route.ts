@@ -25,11 +25,13 @@ export async function GET(request: Request) {
       mint: url.searchParams.get("mint") ?? undefined,
     });
     const client = getClient();
-    const resolution = await client.resolve();
-    const headers = { "Cache-Control": cacheControlFor(resolution.source) };
 
     if (!query.mint) {
-      return NextResponse.json({ tokens: CURATED_TOKENS, resolution }, { headers });
+      const resolution = await client.resolve();
+      return NextResponse.json(
+        { tokens: CURATED_TOKENS, resolution },
+        { headers: { "Cache-Control": cacheControlFor(resolution.source) } },
+      );
     }
     if (!isSolanaMint(query.mint)) {
       return NextResponse.json({ error: "Token must be a Solana mint address." }, { status: 400 });
@@ -43,7 +45,7 @@ export async function GET(request: Request) {
         message: listed.message,
         resolution: listed.resolution,
       },
-      { headers },
+      { headers: { "Cache-Control": cacheControlFor(listed.resolution.source) } },
     );
   } catch (error) {
     return errorResponse(error);

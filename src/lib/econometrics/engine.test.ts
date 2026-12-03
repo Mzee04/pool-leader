@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import golden from "./golden.json";
+import { hasbrouck } from "./hasbrouck";
 import { discover, leftNullVector, ols, permutations, vecmFit } from "./index";
 import { mulberry32 } from "./linalg";
 
@@ -88,6 +89,34 @@ describe("prototype parity", () => {
       const dot = weights.reduce((sum, value, row) => sum + value * fit.alpha[row]![col]!, 0);
       expect(Math.abs(dot)).toBeLessThan(1e-8);
     }
+  });
+});
+
+describe("degenerate information shares", () => {
+  it("stays finite when error correction vanishes", () => {
+    const result = hasbrouck(
+      [
+        [0, 0],
+        [0, 0],
+        [0, 0],
+      ],
+      [
+        [
+          [1, 0, 0],
+          [0, 1, 0],
+          [0, 0, 1],
+        ],
+      ],
+      [
+        [1, 0, 0],
+        [0, 1, 0],
+        [0, 0, 1],
+      ],
+    );
+    const values = [...result.isLo, ...result.isHi, ...result.isMid, ...result.ggCs, ...result.psi];
+    expect(values.every(Number.isFinite)).toBe(true);
+    expect(result.weakErrorCorrection).toBe(true);
+    expect(result.ggReliable).toBe(false);
   });
 });
 

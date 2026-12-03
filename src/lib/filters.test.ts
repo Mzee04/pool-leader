@@ -5,6 +5,7 @@ import { SOL_MINT } from "./tokens";
 import { buildPanel } from "./panel";
 import { whoMovedFirst } from "./events";
 import { samplingFor } from "./sampling";
+import { discoveryStatus } from "./status";
 import type { Resolution } from "./types";
 
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -94,6 +95,14 @@ describe("panel and events", () => {
     expect(panel.logP[4]![1]).toBeCloseTo(Math.log(13), 8);
   });
 
+  it("keeps the other pools when one series has no candles", () => {
+    const left = Array.from({ length: 8 }, (_, i) => ({ ts: i * 60, close: 2 + i, volume: 1 }));
+    const right = left.map((candle) => ({ ...candle, close: candle.close + 0.1 }));
+    const panel = buildPanel([left, [], right], 60, 0.5);
+    expect(panel.keep).toEqual([0, 2]);
+    expect(panel.logP[0]).toHaveLength(2);
+  });
+
   it("names the venue that repriced one and two bars earlier", () => {
     const T = 80;
     const logP = Array.from({ length: T }, () => [0, 0, 0]);
@@ -144,5 +153,12 @@ describe("sampling", () => {
       bars: 1440,
       label: "1m (Public Fallback)",
     });
+  });
+});
+
+describe("leader badge", () => {
+  it("stays contested when a third venue's upper bound still overlaps", () => {
+    expect(discoveryStatus([0.4, 0.2, 0.05], [0.5, 0.35, 0.45], [0, 1, 2])).toBe("contested");
+    expect(discoveryStatus([0.6, 0.2, 0.05], [0.7, 0.35, 0.4], [0, 1, 2])).toBe("leader");
   });
 });

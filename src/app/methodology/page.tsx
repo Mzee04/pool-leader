@@ -58,7 +58,7 @@ export default function MethodologyPage() {
           of Ω. That fraction depends on the ordering of venues. We evaluate every ordering when there are six or fewer
           pools (6! = 720) and report the minimum, the maximum, and the midpoint. Midpoints are renormalised so the
           scoreboard sums to 100%. A venue is the <em>Leader</em> when its lower bound sits strictly above the
-          runner-up’s upper bound. Otherwise the race is <em>Contested</em>.
+          every other venue’s upper bound. Otherwise the race is <em>Contested</em>.
         </p>
         <p>
           Why one-second candles matter: inside a one-minute bar the pools move together, Ω is strongly correlated, and

@@ -34,10 +34,8 @@ export function buildPanel(
     const max = Math.max(...keys);
     return { min, max, phase: min % barSeconds };
   });
-  if (ranges.some((range) => range === null)) {
-    return { ts: [], logP: [], keep: [], activity: [] };
-  }
-  const known = ranges as Array<{ min: number; max: number; phase: number }>;
+  const known = ranges.filter((range): range is { min: number; max: number; phase: number } => range !== null);
+  if (!known.length) return { ts: [], logP: [], keep: [], activity: [] };
   const phase = known[0]!.phase;
   let start = Math.max(...known.map((range) => range.min));
   const end = Math.min(...known.map((range) => range.max));

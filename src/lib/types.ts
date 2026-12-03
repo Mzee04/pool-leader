@@ -82,7 +82,7 @@ export type MapMeta = {
 
 export type MapResponse = {
   gated: boolean;
-  reason?: "needs_two_pools" | "inactive" | "short_sample";
+  reason?: "needs_two_pools" | "inactive" | "short_sample" | "unstable";
   message?: string;
   token: TokenSummary;
   pools: PoolSummary[];

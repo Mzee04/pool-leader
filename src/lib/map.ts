@@ -5,7 +5,9 @@ import { discover } from "./econometrics";
 import { whoMovedFirst } from "./events";
 import { describeQuote, selectPools, type RawPool } from "./filters";
 import { buildPanel } from "./panel";
-import { cacheControlFor, samplingFor } from "./sampling";
+import { cacheControlFor, samplingFor, windowSeconds } from "./sampling";
+import { discoveryStatus } from "./status";
+import { TtlCache } from "./ttl-cache";
 import { curatedByMint, dexLabel, isSolanaMint, MIN_ACTIVE_FRAC, MIN_OBS } from "./tokens";
 import type { MapResponse, PoolSummary, Resolution, TokenSummary, VenueResult, WindowId } from "./types";
 
@@ -18,9 +20,10 @@ const INACTIVE =
 const SHORT =
   "The overlapping sample is too short to estimate a vector error-correction model. Try a longer window.";
 
-type CacheEntry = { expires: number; value: MapResponse };
+const UNSTABLE =
+  "The information shares for this window are not a stable number. Try a longer window, where the pools actually trade against each other.";
 
-const mapCache = new Map<string, CacheEntry>();
+const mapCache = new TtlCache<MapResponse>(24);
 const mapInflight = new Map<string, Promise<MapResponse>>();
 
 function toSummary(pool: RawPool): PoolSummary {
@@ -81,15 +84,15 @@ export async function buildMap(
   const baseResolution = await client.resolve();
   const sampling = samplingFor(baseResolution, windowId);
   const key = `${mint}:${windowId}:${sampling.source}:${sampling.timeframe}:${sampling.aggregate}`;
-  const hit = mapCache.get(key);
-  if (hit && hit.expires > Date.now()) return hit.value;
+  const hit = mapCache.get(key, Date.now());
+  if (hit) return hit;
   const pending = mapInflight.get(key);
   if (pending) return pending;
 
   const task = computeMap(mint, windowId, client)
     .then((value) => {
       const ttl = sampling.source === "coingecko" ? 15_000 : 60_000;
-      mapCache.set(key, { expires: Date.now() + ttl, value });
+      mapCache.set(key, value, Date.now() + ttl);
       return value;
     })
     .finally(() => {
@@ -115,7 +118,8 @@ async function computeMap(
     return gated(token, pools, effective, "needs_two_pools", NEEDS_TWO);
   }
 
-  const candles = await Promise.all(
+  const span = windowSeconds(windowId);
+  let candles = await Promise.all(
     selected.pools.map((pool) =>
       client.getOhlcv({
         pool: pool.address,
@@ -123,11 +127,26 @@ async function computeMap(
         timeframe: effective.timeframe,
         aggregate: effective.aggregate,
         bars: effective.bars,
+        windowSeconds: span,
       }),
     ),
   );
   const settled = await client.resolve();
   const used = samplingFor(settled, windowId);
+  if (used.timeframe !== effective.timeframe || used.aggregate !== effective.aggregate) {
+    candles = await Promise.all(
+      selected.pools.map((pool) =>
+        client.getOhlcv({
+          pool: pool.address,
+          mint,
+          timeframe: used.timeframe,
+          aggregate: used.aggregate,
+          bars: used.bars,
+          windowSeconds: span,
+        }),
+      ),
+    );
+  }
 
   const panel = buildPanel(
     candles.map((rows) => rows.map((candle) => ({ ts: candle.ts, close: candle.close, volume: candle.volume }))),
@@ -153,6 +172,9 @@ async function computeMap(
   }
 
   const discovery = discover(logP, used.barSeconds);
+  if (!discovery.stable) {
+    return gated(token, keptSummaries, used, "unstable", UNSTABLE);
+  }
   const n = orderedPools.length;
   const spreads = Array.from({ length: n }, () => new Array<number>(logP.length).fill(0));
   for (let t = 0; t < logP.length; t++) {
@@ -190,10 +212,11 @@ async function computeMap(
     rank: rankOf[index] ?? index + 1,
   }));
 
-  const top = ranked[0]!;
-  const runner = ranked[1]!;
-  const status: "leader" | "contested" =
-    (discovery.isLo[top.index] ?? 0) > (discovery.isHi[runner.index] ?? 1) ? "leader" : "contested";
+  const status = discoveryStatus(
+    discovery.isLo,
+    discovery.isHi,
+    ranked.map((item) => item.index),
+  );
 
   const labels = venues.map((venue) => venue.dexLabel);
   const lagSeconds = discovery.bestLag.map((row) => row.map((lag) => lag * used.barSeconds));
@@ -255,10 +278,10 @@ export async function listPools(mint: string, client: CoinGeckoClient = getClien
   resolution: Resolution;
 }> {
   if (!isSolanaMint(mint)) throw new Error("Token must be a Solana mint address.");
-  const resolution = await client.resolve();
   const token = await resolveToken(client, mint);
   const selected = selectPools(await client.getPools(mint), mint);
   const pools = selected.pools.map(toSummary);
+  const resolution = await client.resolve();
   const gatedResponse = selected.eligible < 2;
   return {
     token,

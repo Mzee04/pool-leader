@@ -1,6 +1,7 @@
 import "server-only";
 
 import { SOL_MINT } from "./tokens";
+import { TtlCache } from "./ttl-cache";
 import type { DataSource, Resolution } from "./types";
 
 const PRO_ORIGIN = "https://pro-api.coingecko.com/api/v3/onchain";
@@ -32,7 +33,8 @@ export type TokenMeta = {
   name: string;
 };
 
-type CacheEntry = { expires: number; value: unknown };
+const QUEUE_BUDGET_MS = 40_000;
+const PUBLIC_COOLDOWN_MS = 5 * 60_000;
 
 export class CgHttpError extends Error {
   constructor(
@@ -175,11 +177,13 @@ export class CoinGeckoClient {
   private readonly ohlcvTtlMs: number;
   private resolution: Resolution | null = null;
   private resolving: Promise<Resolution> | null = null;
-  private forcedPublic = false;
-  private cache = new Map<string, CacheEntry>();
+  private authRejected = false;
+  private forcedPublicUntil = 0;
+  private cache = new TtlCache<unknown>(64);
   private inflight = new Map<string, Promise<unknown>>();
   private tail: Promise<void> = Promise.resolve();
   private nextAt = 0;
+  private depth = 0;
 
   constructor(deps: CgDeps = {}) {
     this.fetchImpl = deps.fetchImpl ?? fetch;
@@ -199,7 +203,12 @@ export class CoinGeckoClient {
   }
 
   async resolve(): Promise<Resolution> {
-    if (this.resolution) return this.resolution;
+    if (!this.key) {
+      this.resolution ??= { ...PUBLIC_RESOLUTION, probed: false };
+      return this.resolution;
+    }
+    if (this.authRejected || this.now() < this.forcedPublicUntil) return { ...PUBLIC_RESOLUTION };
+    if (this.resolution?.source === "coingecko") return this.resolution;
     this.resolving ??= this.resolveOnce().finally(() => {
       this.resolving = null;
     });
@@ -207,17 +216,12 @@ export class CoinGeckoClient {
   }
 
   private async resolveOnce(): Promise<Resolution> {
-    if (!this.key) {
-      this.forcedPublic = true;
-      this.resolution = { ...PUBLIC_RESOLUTION, probed: false };
-      return this.resolution;
-    }
     try {
       await this.probeSecond();
       this.resolution = PRO_RESOLUTION;
     } catch (error) {
-      if (this.shouldFallBack(error)) {
-        this.forcePublic();
+      if (error instanceof CgHttpError && this.shouldFallBack(error)) {
+        this.downgrade(error);
       } else {
         throw error;
       }
@@ -226,14 +230,14 @@ export class CoinGeckoClient {
   }
 
   async getToken(mint: string): Promise<TokenMeta | null> {
-    const resolution = await this.resolve();
+    await this.resolve();
     try {
       const body = await this.getJson(`/networks/solana/tokens/${mint}`, this.poolTtlMs);
       return parseToken(body, mint);
     } catch (error) {
       if (error instanceof CgHttpError && error.status === 404) return null;
-      if (resolution.source === "coingecko" && this.shouldFallBack(error)) {
-        this.forcePublic();
+      if (error instanceof CgHttpError && this.usingPro() && this.shouldFallBack(error)) {
+        this.downgrade(error);
         const body = await this.getJson(`/networks/solana/tokens/${mint}`, this.poolTtlMs);
         return parseToken(body, mint);
       }
@@ -251,8 +255,8 @@ export class CoinGeckoClient {
       try {
         body = await this.getJson(`/networks/solana/tokens/${mint}/pools?page=${page}`, this.poolTtlMs);
       } catch (error) {
-        if (page === 1 && this.usingPro() && this.shouldFallBack(error)) {
-          this.forcePublic();
+        if (page === 1 && error instanceof CgHttpError && this.usingPro() && this.shouldFallBack(error)) {
+          this.downgrade(error);
           body = await this.getJson(`/networks/solana/tokens/${mint}/pools?page=${page}`, this.poolTtlMs);
         } else if (error instanceof CgHttpError && error.status === 404) {
           break;
@@ -278,11 +282,17 @@ export class CoinGeckoClient {
     timeframe: "second" | "minute";
     aggregate: number;
     bars: number;
+    /** Window length in seconds. A mid-request fallback recomputes the bar count from this. */
+    windowSeconds?: number;
   }): Promise<Candle[]> {
     await this.resolve();
-    const timeframe = this.forcedPublic ? "minute" : args.timeframe;
-    const aggregate = this.forcedPublic ? 1 : args.aggregate;
-    const wanted = Math.max(2, args.bars);
+    const timeframe = this.usingPro() ? args.timeframe : "minute";
+    const aggregate = this.usingPro() ? args.aggregate : 1;
+    const barSeconds = timeframe === "second" ? Math.max(1, aggregate) : 60 * Math.max(1, aggregate);
+    const wanted =
+      args.windowSeconds && args.windowSeconds > 0
+        ? Math.max(2, Math.ceil(args.windowSeconds / barSeconds))
+        : Math.max(2, args.bars);
     const collected = new Map<number, Candle>();
     let before: number | undefined;
     let pages = 0;
@@ -303,8 +313,8 @@ export class CoinGeckoClient {
       try {
         body = await this.getJson(path, this.ohlcvTtlMs);
       } catch (error) {
-        if (pages === 0 && this.usingPro() && this.shouldFallBack(error)) {
-          this.forcePublic();
+        if (pages === 0 && error instanceof CgHttpError && this.usingPro() && this.shouldFallBack(error)) {
+          this.downgrade(error);
           return this.getOhlcv({ ...args, timeframe: "minute", aggregate: 1 });
         }
         throw error;
@@ -324,12 +334,18 @@ export class CoinGeckoClient {
   }
 
   private usingPro(): boolean {
-    return Boolean(this.key) && !this.forcedPublic;
+    return Boolean(this.key) && !this.authRejected && this.now() >= this.forcedPublicUntil;
   }
 
-  private forcePublic(): void {
-    this.forcedPublic = true;
-    this.resolution = PUBLIC_RESOLUTION;
+  /** 401/403 stay on the public feed. A 429 or 5xx only steps aside for five minutes. */
+  private downgrade(error: CgHttpError): void {
+    if (error.status === 401 || error.status === 403) {
+      this.authRejected = true;
+      this.forcedPublicUntil = Number.POSITIVE_INFINITY;
+    } else {
+      this.forcedPublicUntil = this.now() + PUBLIC_COOLDOWN_MS;
+    }
+    this.resolution = { ...PUBLIC_RESOLUTION };
   }
 
   private shouldFallBack(error: unknown): boolean {
@@ -365,13 +381,13 @@ export class CoinGeckoClient {
     const source = this.source();
     const url = `${source === "coingecko" ? PRO_ORIGIN : PUBLIC_ORIGIN}${path}`;
     const key = `${source}:${url}`;
-    const cached = this.cache.get(key);
-    if (cached && cached.expires > this.now()) return cached.value;
+    const cached = this.cache.get(key, this.now());
+    if (cached !== undefined) return cached;
     const pending = this.inflight.get(key);
     if (pending) return pending;
     const task = this.schedule(source, () => this.fetchJson(url, source))
       .then((value) => {
-        this.cache.set(key, { expires: this.now() + ttlMs, value });
+        this.cache.set(key, value, this.now() + ttlMs);
         return value;
       })
       .finally(() => {
@@ -383,11 +399,19 @@ export class CoinGeckoClient {
 
   private schedule<T>(source: DataSource, fn: () => Promise<T>): Promise<T> {
     const gap = source === "coingecko" ? this.proGapMs : this.publicGapMs;
+    if (this.depth * gap > QUEUE_BUDGET_MS) {
+      return Promise.reject(new CgHttpError("The data feed is busy. Try again in a moment.", 429));
+    }
+    this.depth += 1;
     const run = this.tail.then(async () => {
-      const wait = this.nextAt - this.now();
-      if (wait > 0) await this.sleep(wait);
-      this.nextAt = this.now() + gap;
-      return fn();
+      try {
+        const wait = this.nextAt - this.now();
+        if (wait > 0) await this.sleep(wait);
+        this.nextAt = this.now() + gap;
+        return await fn();
+      } finally {
+        this.depth -= 1;
+      }
     });
     this.tail = run.then(
       () => undefined,

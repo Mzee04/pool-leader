@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type MouseEvent } from "react";
+import { useState, type PointerEvent } from "react";
 
 import { formatTs } from "@/lib/format";
 import { VENUE_COLORS } from "@/lib/tokens";
@@ -55,7 +55,7 @@ export function PriceSpread({ series, venues }: { series: MapSeries; venues: Ven
   const spreadMin = -spreadAbs * 1.08;
   const spreadMax = spreadAbs * 1.08;
 
-  const hoverAt = (event: MouseEvent<SVGSVGElement>) => {
+  const hoverAt = (event: PointerEvent<SVGSVGElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     const x = ((event.clientX - rect.left) / rect.width) * WIDTH;
     const inner = WIDTH - PAD.l - PAD.r;
@@ -154,7 +154,7 @@ function ChartFrame({
   unit: string;
   hover: number | null;
   hoverX: number | null;
-  onMove: (event: MouseEvent<SVGSVGElement>) => void;
+  onMove: (event: PointerEvent<SVGSVGElement>) => void;
   onLeave: () => void;
   formatTick: (value: number) => string;
   zero?: boolean;
@@ -166,11 +166,13 @@ function ChartFrame({
       <figcaption className="mb-1 font-mono text-[11px] uppercase tracking-[0.16em] text-muted">{label}</figcaption>
       <svg
         viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-        className="h-auto w-full touch-none"
+        className="h-auto w-full"
         role="img"
         aria-label={label}
-        onMouseMove={onMove}
-        onMouseLeave={onLeave}
+        onPointerDown={onMove}
+        onPointerMove={onMove}
+        onPointerLeave={onLeave}
+        onPointerCancel={onLeave}
       >
         <rect x="0" y="0" width={WIDTH} height={HEIGHT} fill="#1c1e17" />
         {zeroY !== null ? (

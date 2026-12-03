@@ -23,6 +23,8 @@ export type InformationShares = {
   nPerms: number;
   /** |α⊥′ Γ(1) 1| is tiny when error correction is weak. */
   weakErrorCorrection: boolean;
+  /** False when a bound or the midpoint is not a finite share. */
+  stable: boolean;
 };
 
 function permuteMatrix(matrix: Mat, perm: number[]): Mat {
@@ -50,9 +52,12 @@ export function hasbrouck(
     for (let j = 0; j < n; j++) row += G1[i][j] * ones[j];
     scale += alphaPerp[i] * row;
   }
-  const psi = alphaPerp.map((value) => value / scale);
+  const perpNorm = Math.hypot(...alphaPerp) || 1;
+  const weakScale = !Number.isFinite(scale) || Math.abs(scale) < 1e-8;
+  const psi = alphaPerp.map((value) => value / (weakScale ? perpNorm : scale));
   const weight = alphaPerp.reduce((sum, value) => sum + value, 0);
-  const ggCs = alphaPerp.map((value) => value / weight);
+  const weakWeight = !Number.isFinite(weight) || Math.abs(weight) < 1e-8;
+  const ggCs = weakWeight ? alphaPerp.map(() => 0) : alphaPerp.map((value) => value / weight);
 
   const perms = n <= 6 ? permutations(n) : randomPermutations(n, 720, mulberry32(seed));
   const isLo = new Array<number>(n).fill(Number.POSITIVE_INFINITY);
@@ -60,7 +65,12 @@ export function hasbrouck(
 
   for (const perm of perms) {
     const ordered = permuteMatrix(omega, perm);
-    const factor = safeCholesky(ordered);
+    let factor: ReturnType<typeof safeCholesky>;
+    try {
+      factor = safeCholesky(ordered);
+    } catch {
+      continue;
+    }
     const psiP = perm.map((index) => psi[index]);
     const projected = new Array<number>(n).fill(0);
     for (let j = 0; j < n; j++) {
@@ -79,24 +89,34 @@ export function hasbrouck(
     }
   }
 
-  const isMidRaw = isLo.map((lo, i) => (lo + isHi[i]) / 2);
-  const midSum = isMidRaw.reduce((sum, value) => sum + value, 0);
-  const isMid = midSum !== 0 ? isMidRaw.map((value) => value / midSum) : isMidRaw.slice();
+  const finite = (value: number, fallback = 0) => (Number.isFinite(value) ? value : fallback);
+  const cleanLo = isLo.map((value) => finite(value));
+  const cleanHi = isHi.map((value) => finite(value));
+  const isMidRaw = cleanLo.map((lo, i) => (lo + cleanHi[i]!) / 2);
+  const midSum = isMidRaw.reduce((sum, value) => sum + finite(value), 0);
+  const isMid = midSum > 0 ? isMidRaw.map((value) => finite(value) / midSum) : cleanLo.map(() => 0);
+  const stable = isLo.every(Number.isFinite) && isHi.every(Number.isFinite) && midSum > 0;
 
   const materiallyNegative = ggCs.some((value) => value < -1e-4);
-  const sumOff = Math.abs(ggCs.reduce((sum, value) => sum + value, 0) - 1) > 1e-3;
-  const weakErrorCorrection = !Number.isFinite(scale) || Math.abs(scale) < 1e-8;
-  const ggReliable = !materiallyNegative && !sumOff && !weakErrorCorrection && ggCs.every((value) => value <= 1.5);
+  const sumOff = Math.abs(ggCs.reduce((sum, value) => sum + finite(value), 0) - 1) > 1e-3;
+  const weakErrorCorrection = weakScale;
+  const ggReliable =
+    !weakWeight &&
+    !materiallyNegative &&
+    !sumOff &&
+    !weakErrorCorrection &&
+    ggCs.every((value) => Number.isFinite(value) && value <= 1.5);
 
   return {
-    psi,
-    ggCs,
+    psi: psi.map((value) => finite(value)),
+    ggCs: ggCs.map((value) => finite(value)),
     ggReliable,
-    isLo,
-    isHi,
+    isLo: cleanLo,
+    isHi: cleanHi,
     isMid,
     isMidRaw,
     nPerms: perms.length,
     weakErrorCorrection,
+    stable,
   };
 }
