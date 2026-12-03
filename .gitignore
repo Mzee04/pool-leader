@@ -1,0 +1,13 @@
+node_modules
+.next
+__pycache__
+*.pyc
+out
+dist
+coverage
+.vercel
+*.log
+tsconfig.tsbuildinfo
+
+.env*
+!.env.example

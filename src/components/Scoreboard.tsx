@@ -1,0 +1,105 @@
+import { formatShare, formatSigned, formatUsd } from "@/lib/format";
+import type { VenueResult } from "@/lib/types";
+
+function Whisker({ lo, hi, mid }: { lo: number; hi: number; mid: number }) {
+  const x = (value: number) => Math.min(100, Math.max(0, value * 100));
+  return (
+    <svg viewBox="0 0 100 18" className="h-5 w-full" aria-hidden>
+      <line x1="0" x2="100" y1="9" y2="9" stroke="rgba(231,225,209,0.16)" strokeWidth="1" />
+      <line x1={x(lo)} x2={x(hi)} y1="9" y2="9" stroke="#d6ff4a" strokeWidth="2" />
+      <line x1={x(lo)} x2={x(lo)} y1="4" y2="14" stroke="#d6ff4a" strokeWidth="1.4" />
+      <line x1={x(hi)} x2={x(hi)} y1="4" y2="14" stroke="#d6ff4a" strokeWidth="1.4" />
+      <circle cx={x(mid)} cy="9" r="2.6" fill="#e7e1d1" />
+    </svg>
+  );
+}
+
+export function Scoreboard({
+  venues,
+  status,
+  ggReliable,
+  refAddress,
+}: {
+  venues: VenueResult[];
+  status: "leader" | "contested";
+  ggReliable: boolean;
+  refAddress: string;
+}) {
+  const ordered = venues.slice().sort((a, b) => a.rank - b.rank);
+  return (
+    <div className="overflow-x-auto tape-scroll">
+      <table className="w-full min-w-[860px] border-collapse text-left">
+        <caption className="sr-only">Venue leader scoreboard ranked by normalized Hasbrouck information share</caption>
+        <thead>
+          <tr className="font-mono text-[11px] uppercase tracking-[0.16em] text-muted">
+            <th className="sticky left-0 z-20 w-14 min-w-14 bg-ink py-2 pr-2 font-medium">#</th>
+            <th className="sticky left-14 z-20 min-w-40 bg-ink py-2 pr-3 font-medium">Venue</th>
+            <th className="py-2 pr-3 font-medium">IS mid</th>
+            <th className="w-40 py-2 pr-3 font-medium">Hasbrouck bounds</th>
+            <th className="py-2 pr-3 font-medium">GG CS</th>
+            <th className="py-2 pr-3 font-medium">Lead</th>
+            <th className="py-2 pr-3 font-medium">Activity</th>
+            <th className="py-2 pr-3 font-medium">Liquidity</th>
+            <th className="py-2 font-medium">|Spread|</th>
+          </tr>
+        </thead>
+        <tbody>
+          {ordered.map((venue) => {
+            const top = venue.rank === 1;
+            return (
+              <tr key={venue.address} className="border-t border-paper/10 align-top">
+                <td className="sticky left-0 z-20 w-14 min-w-14 bg-ink py-4 pr-2 font-serif text-2xl text-paper/80">
+                  {String(venue.rank).padStart(2, "0")}
+                </td>
+                <td className="sticky left-14 z-20 min-w-40 bg-ink py-4 pr-4 shadow-[8px_0_12px_-12px_rgba(0,0,0,0.8)]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-serif text-xl">{venue.dexLabel}</span>
+                    {top ? (
+                      <span
+                        className={`border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.16em] ${
+                          status === "leader"
+                            ? "border-acid/70 text-acid"
+                            : "border-amber/70 text-amber"
+                        }`}
+                      >
+                        {status === "leader" ? "Leader" : "Contested"}
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="mt-1 font-mono text-xs text-muted">
+                    {venue.name} · {venue.address.slice(0, 4)}
+                  </p>
+                </td>
+                <td className="py-4 pr-3 font-mono text-lg text-acid">{formatShare(venue.isMid)}</td>
+                <td className="py-4 pr-3">
+                  <Whisker lo={venue.isLo} hi={venue.isHi} mid={venue.isMidRaw} />
+                  <p className="mt-1 font-mono text-[11px] text-muted">
+                    {formatShare(venue.isLo)} – {formatShare(venue.isHi)}
+                  </p>
+                </td>
+                <td className={`py-4 pr-3 font-mono ${venue.ggCs < 0 ? "text-rose" : "text-paper"}`}>
+                  {formatSigned(venue.ggCs, 2).replace("+", "")}
+                  {!ggReliable ? <span className="text-amber"> †</span> : null}
+                </td>
+                <td className={`py-4 pr-3 font-mono ${venue.leadScore >= 0 ? "text-sea" : "text-rose"}`}>
+                  {formatSigned(venue.leadScore, 2)}
+                </td>
+                <td className="py-4 pr-3 font-mono">{formatShare(venue.activity)}</td>
+                <td className="py-4 pr-3 font-mono">{formatUsd(venue.liquidityUsd)}</td>
+                <td className="py-4 font-mono">
+                  {venue.address === refAddress ? "ref" : `${venue.meanAbsSpreadBps.toFixed(1)} bp`}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {!ggReliable ? (
+        <p className="mt-3 max-w-3xl text-sm text-amber">
+          † Gonzalo–Granger weights are unreliable here (a negative share, or weak error correction). The ranking uses
+          the normalized Hasbrouck midpoint.
+        </p>
+      ) : null}
+    </div>
+  );
+}

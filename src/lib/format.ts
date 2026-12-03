@@ -1,0 +1,49 @@
+export function formatUsd(value: number): string {
+  if (!Number.isFinite(value)) return "—";
+  const abs = Math.abs(value);
+  const sign = value < 0 ? "−" : "";
+  if (abs >= 1e9) return `${sign}$${(abs / 1e9).toFixed(2)}B`;
+  if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(2)}M`;
+  if (abs >= 1e3) return `${sign}$${(abs / 1e3).toFixed(1)}k`;
+  return `${sign}$${abs.toFixed(0)}`;
+}
+
+export function formatShare(value: number): string {
+  if (!Number.isFinite(value)) return "—";
+  return `${(value * 100).toFixed(1)}%`;
+}
+
+export function formatSigned(value: number, digits = 2): string {
+  if (!Number.isFinite(value)) return "—";
+  const sign = value > 0 ? "+" : value < 0 ? "−" : "";
+  return `${sign}${Math.abs(value).toFixed(digits)}`;
+}
+
+export function formatLag(seconds: number): string {
+  if (!Number.isFinite(seconds)) return "—";
+  const sign = seconds > 0 ? "+" : seconds < 0 ? "−" : "";
+  const abs = Math.abs(seconds);
+  if (abs === 0) return "0s";
+  if (abs < 90) return `${sign}${trimNumber(abs)}s`;
+  const minutes = abs / 60;
+  if (minutes < 90) return `${sign}${trimNumber(minutes)}m`;
+  return `${sign}${trimNumber(minutes / 60)}h`;
+}
+
+function trimNumber(value: number): string {
+  const digits = value >= 10 ? 0 : 1;
+  const text = value.toFixed(digits);
+  return text.endsWith(".0") ? text.slice(0, -2) : text;
+}
+
+export function formatTs(ts: number): string {
+  const date = new Date(ts * 1000);
+  if (Number.isNaN(date.getTime())) return "—";
+  const day = date.toISOString().slice(5, 10);
+  const time = date.toISOString().slice(11, 19);
+  return `${day} ${time} UTC`;
+}
+
+export function shortAddress(address: string): string {
+  return address.slice(0, 4);
+}
