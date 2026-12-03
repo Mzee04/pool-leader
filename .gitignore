@@ -1,5 +1,7 @@
 node_modules
 .next
+__pycache__
+*.pyc
 out
 dist
 coverage
