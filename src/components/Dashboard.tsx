@@ -1,0 +1,314 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+
+import { EventReplay } from "@/components/EventReplay";
+import { Heatmap } from "@/components/Heatmap";
+import { PriceSpread } from "@/components/PriceSpread";
+import { Scoreboard } from "@/components/Scoreboard";
+import { ShareModal } from "@/components/ShareModal";
+import { CURATED_TOKENS, curatedByMint, isSolanaMint } from "@/lib/tokens";
+import { isWindowId } from "@/lib/sampling";
+import type { MapResponse, PoolsResponse, Resolution, WindowId } from "@/lib/types";
+
+const WINDOWS: WindowId[] = ["1h", "6h", "24h"];
+
+export function Dashboard({ initialMint, initialWindow }: { initialMint?: string; initialWindow?: string }) {
+  const [mint, setMint] = useState(initialMint && isSolanaMint(initialMint) ? initialMint : CURATED_TOKENS[0]!.mint);
+  const [windowId, setWindowId] = useState<WindowId>(isWindowId(initialWindow) ? initialWindow : "6h");
+  const [query, setQuery] = useState("");
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [map, setMap] = useState<MapResponse | null>(null);
+  const [preview, setPreview] = useState<PoolsResponse | null>(null);
+  const [resolution, setResolution] = useState<Resolution | null>(null);
+  const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
+  const [error, setError] = useState<string | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/tokens", { signal: controller.signal })
+      .then((response) => response.json())
+      .then((body: { resolution?: Resolution }) => {
+        if (body.resolution) setResolution(body.resolution);
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const nextUrl = new URL(window.location.href);
+    nextUrl.searchParams.set("token", mint);
+    nextUrl.searchParams.set("window", windowId);
+    window.history.replaceState(null, "", nextUrl);
+    setPhase("loading");
+    setError(null);
+    setPreview(null);
+    const pools = fetch(`/api/pools?token=${mint}`, { signal: controller.signal })
+      .then(async (response) => {
+        const body = (await response.json()) as PoolsResponse & { error?: string };
+        if (!response.ok) throw new Error(body.error || "Could not list pools.");
+        setPreview(body);
+        if (body.resolution) setResolution(body.resolution);
+      })
+      .catch((reason: unknown) => {
+        if (reason instanceof Error && reason.name === "AbortError") return;
+      });
+
+    const mapRequest = fetch(`/api/map?token=${mint}&window=${windowId}&res=auto`, { signal: controller.signal })
+      .then(async (response) => {
+        const body = (await response.json()) as MapResponse & { error?: string };
+        if (!response.ok) throw new Error(body.error || "Could not build the map.");
+        setMap(body);
+        if (body.meta?.resolution) setResolution(body.meta.resolution);
+        setPhase("ready");
+      })
+      .catch((reason: unknown) => {
+        if (reason instanceof Error && reason.name === "AbortError") return;
+        setPhase("error");
+        setError(reason instanceof Error ? reason.message : "Could not build the map.");
+      });
+
+    void pools;
+    void mapRequest;
+    return () => controller.abort();
+  }, [mint, windowId, attempt]);
+
+  const symbol =
+    (map?.token.mint === mint ? map.token.symbol : undefined) ??
+    curatedByMint(mint)?.symbol ??
+    (preview?.token.mint === mint ? preview.token.symbol : undefined) ??
+    mint.slice(0, 4).toUpperCase();
+  const badge = map?.meta?.resolution.label ?? resolution?.label ?? "Resolving feed…";
+  const analyst = (map?.meta?.resolution.source ?? resolution?.source) === "coingecko";
+
+  const sectionVenues = map?.venues ?? [];
+  const showMap = phase === "ready" && map && !map.gated && map.meta && map.series && map.pairwise && map.events;
+  const orderedPreview = useMemo(() => preview?.pools ?? [], [preview]);
+
+  return (
+    <div className="mx-auto w-full max-w-6xl px-5 pt-8">
+      <header className="grid gap-6 md:grid-cols-[1fr_auto] md:items-end">
+        <div>
+          <p className="font-mono text-[11px] uppercase tracking-[0.22em] text-acid">Hasbrouck information share · Solana</p>
+          <h1 className="mt-2 font-serif text-5xl leading-none sm:text-6xl">
+            Pool Leader
+          </h1>
+          <p className="mt-3 max-w-xl text-base leading-relaxed text-muted">
+            Which pool discovers the price of <span className="text-paper">{symbol}</span>? A venue-by-venue map of
+            who moves first, estimated from CoinGecko on-chain candles.
+          </p>
+        </div>
+        <div className="md:text-right">
+          <p
+            className={`inline-block border px-2 py-1 font-mono text-[11px] tracking-[0.14em] ${
+              analyst ? "border-acid/70 text-acid" : "border-amber/70 text-amber"
+            }`}
+          >
+            {badge}
+          </p>
+          <p className="mt-2 text-xs text-muted">Data by CoinGecko API</p>
+        </div>
+      </header>
+
+      <div className="rule my-6" />
+
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <div className="flex flex-wrap gap-x-4 gap-y-2" role="group" aria-label="Curated Solana tokens">
+          {CURATED_TOKENS.map((token) => {
+            const active = token.mint === mint;
+            return (
+              <button
+                key={token.mint}
+                type="button"
+                aria-pressed={active}
+                onClick={() => {
+                  setLookupError(null);
+                  setMint(token.mint);
+                }}
+                className={`font-serif text-2xl ${active ? "text-acid underline decoration-acid/70 underline-offset-8" : "text-paper/80 hover:text-paper"}`}
+              >
+                {token.symbol}
+              </button>
+            );
+          })}
+        </div>
+        <form
+          className="flex flex-col gap-2 sm:flex-row sm:items-end"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const next = query.trim();
+            if (!isSolanaMint(next)) {
+              setLookupError("Enter a Solana mint address (base58, 32–44 characters).");
+              return;
+            }
+            setLookupError(null);
+            setMint(next);
+          }}
+        >
+          <label className="block">
+            <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-muted">Custom mint</span>
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="So111… or any Solana mint"
+              spellCheck={false}
+              className="mt-1 w-full min-w-[260px] border-b border-paper/30 bg-transparent py-1 font-mono text-sm outline-none placeholder:text-muted/60"
+            />
+          </label>
+          <button type="submit" className="border border-paper/20 px-3 py-2 font-mono text-[11px] uppercase tracking-[0.14em] hover:border-acid">
+            Look up
+          </button>
+        </form>
+      </div>
+      {lookupError ? <p className="mt-2 text-sm text-rose">{lookupError}</p> : null}
+
+      <div className="mt-5 flex items-center justify-between gap-4">
+        <div className="flex gap-4" role="radiogroup" aria-label="Window">
+          {WINDOWS.map((item) => (
+            <button
+              key={item}
+              type="button"
+              role="radio"
+              aria-checked={item === windowId}
+              onClick={() => setWindowId(item)}
+              className={`font-mono text-xs uppercase tracking-[0.16em] ${item === windowId ? "text-acid" : "text-muted hover:text-paper"}`}
+            >
+              {item}
+            </button>
+          ))}
+        </div>
+        <div className="flex gap-4 font-mono text-[11px] uppercase tracking-[0.16em]">
+          <button type="button" className="text-muted hover:text-paper" onClick={() => setShareOpen(true)} disabled={!showMap}>
+            Share
+          </button>
+          <Link href="/methodology" className="text-muted hover:text-paper">
+            Method
+          </Link>
+        </div>
+      </div>
+
+      <section className="mt-8" aria-busy={phase === "loading"}>
+        {phase === "loading" ? (
+          <div>
+            <p className="max-w-2xl text-sm leading-relaxed text-muted">
+              Reading Solana pools. The public feed is paced at about one request every two and a half seconds so a
+              live demo does not trip a 429. A six-pool token usually lands in under half a minute; the result is cached after that.
+            </p>
+            {orderedPreview.length ? (
+              <ul className="mt-4 flex flex-wrap gap-2">
+                {orderedPreview.map((pool) => (
+                  <li key={pool.address} className="border border-paper/15 px-2 py-1 font-mono text-xs text-paper/80">
+                    {pool.dexLabel} · {pool.name}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <div className="mt-6 space-y-3">
+              {Array.from({ length: 4 }, (_, index) => (
+                <div key={index} className="loading-bar h-10 border-t border-paper/10 bg-paper/5" />
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {phase === "error" ? (
+          <div className="border border-rose/40 bg-panel p-5">
+            <p className="font-serif text-2xl">The tape did not come back.</p>
+            <p className="mt-2 max-w-xl text-sm text-muted">{error}</p>
+            <button
+              type="button"
+              className="mt-4 border border-paper/20 px-3 py-2 font-mono text-[11px] uppercase tracking-[0.14em]"
+              onClick={() => setAttempt((current) => current + 1)}
+            >
+              Retry
+            </button>
+          </div>
+        ) : null}
+
+        {phase === "ready" && map?.gated ? (
+          <div className="border border-amber/40 bg-panel p-5">
+            <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-amber">Needs two liquid pools</p>
+            <p className="mt-2 max-w-2xl font-serif text-3xl leading-tight">{map.message}</p>
+            {map.pools.length ? (
+              <ul className="mt-4 space-y-1 font-mono text-sm text-muted">
+                {map.pools.map((pool) => (
+                  <li key={pool.address}>
+                    {pool.dexLabel} · {pool.name}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-3 text-sm text-muted">Nothing cleared the liquidity, volume, and quote filters.</p>
+            )}
+          </div>
+        ) : null}
+
+        {showMap && map?.meta && map.series && map.pairwise && map.events ? (
+          <div className="space-y-12">
+            <section>
+              <SectionKicker
+                kicker="Venue leader"
+                title="Who has the permanent innovation"
+                aside={`${map.meta.nObs.toLocaleString()} bars · VECM lag ${map.meta.lags} · ${map.meta.nPerms} orderings`}
+              />
+              <Scoreboard
+                venues={sectionVenues}
+                status={map.status ?? "contested"}
+                ggReliable={map.meta.ggReliable}
+                refAddress={map.meta.refAddress}
+              />
+              <p className="mt-4 max-w-3xl text-sm leading-relaxed text-muted">{map.meta.caveat}</p>
+              <p className="mt-2 font-mono text-xs text-muted">
+                Mean bound width {(map.meta.boundWidth * 100).toFixed(1)} pp. Reference pool {map.meta.refAddress.slice(0, 4)}.
+                Data by CoinGecko API.
+              </p>
+            </section>
+
+            <section>
+              <SectionKicker kicker="Pairwise" title="Lead–lag heatmap" aside="Signed lag and score" />
+              <Heatmap venues={sectionVenues} ll={map.pairwise.ll} lagSeconds={map.pairwise.lagSeconds} />
+            </section>
+
+            <section>
+              <SectionKicker kicker="Tape" title="Prices and the reference spread" aside="Shared crosshair" />
+              <PriceSpread series={map.series} venues={sectionVenues} />
+            </section>
+
+            <section>
+              <SectionKicker kicker="Replay" title="Who moved first" aside="Largest jumps in the window" />
+              <EventReplay events={map.events} venues={sectionVenues} />
+            </section>
+          </div>
+        ) : null}
+      </section>
+
+      {showMap && map ? (
+        <ShareModal
+          open={shareOpen}
+          onClose={() => setShareOpen(false)}
+          mint={mint}
+          windowId={windowId}
+          symbol={symbol}
+          venues={sectionVenues}
+          status={map.status}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function SectionKicker({ kicker, title, aside }: { kicker: string; title: string; aside: string }) {
+  return (
+    <div className="mb-4 flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+      <div>
+        <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-acid">{kicker}</p>
+        <h2 className="font-serif text-3xl">{title}</h2>
+      </div>
+      <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-muted">{aside}</p>
+    </div>
+  );
+}

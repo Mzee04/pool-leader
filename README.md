@@ -1,2 +1,113 @@
-# pool-leader
-Pool Leader: Per-token Hasbrouck information-share and lead-lag price-discovery map across Solana DEX pools (CoinGecko API × Superteam)
+# Pool Leader
+
+Which Solana pool actually discovers the price?
+
+Pool Leader estimates a per-token **Hasbrouck information share** across the liquid DEX pools where that mint trades — PumpSwap, Raydium, Orca, Meteora, HumidiFi, ZeroFi, PancakeSwap, and whatever else clears the filters. The scoreboard ranks venues by the normalized midpoint of their information-share bounds, and shows when those bounds are tight enough to call a leader rather than a contested race.
+
+Built for the Long Tail hackathon (CoinGecko API × Superteam), Analytics, Data & Media track.
+
+## Setup
+
+```bash
+npm install
+cp .env.example .env.local   # optional — leave the key blank to use the public feed
+npm run dev
+```
+
+Open [http://localhost:3000](http://localhost:3000). The first map for a token is paced (about one upstream call every 2.5s on the public feed) so a live demo does not trip HTTP 429. After that, the route is cached.
+
+| Script | What it does |
+| --- | --- |
+| `npm run dev` | Next.js dev server |
+| `npm run typecheck` | `tsc --noEmit` |
+| `npm test` | Vitest: synthetic leader, parity with `proto/leadlag.py`, client fallback, pool filters |
+| `npm run build` | Production build |
+
+### Environment
+
+`.env.example`:
+
+```
+COINGECKO_API_KEY=
+```
+
+The key is read only on the server, in `src/lib/cg.ts`, and sent only as the `x-cg-pro-api-key` header to `pro-api.coingecko.com`. It is not prefixed with `NEXT_PUBLIC_`, and `.gitignore` ignores `.env*`. Leave it blank and the app uses the keyless GeckoTerminal API at 1-minute resolution. The UI badge says which one you are on: `1s (CoinGecko Analyst)` or `1m (Public Fallback)`.
+
+On Vercel, set `COINGECKO_API_KEY` in the project environment (Production and Preview). Do not put it in the repo. The map route sets `maxDuration = 60` because a cold public fetch of six pools is paced.
+
+## How CoinGecko API is used
+
+CoinGecko on-chain candles are the product, not a decoration. Every number on the map is computed from them.
+
+| | Analyst key | No key (public fallback) |
+| --- | --- | --- |
+| Host | `https://pro-api.coingecko.com/api/v3/onchain` | `https://api.geckoterminal.com/api/v2` |
+| Auth | header `x-cg-pro-api-key` | none. `Accept: application/json;version=20230302` |
+| Resolution | probe `ohlcv/second?aggregate=1`. 1h stays at 1s; 6h uses 15s aggregates; 24h uses 30s | `ohlcv/minute?aggregate=1` |
+
+Endpoints, all under `/networks/solana`:
+
+1. `GET /tokens/{mint}/pools?page=1` (and page 2 when the first page is full) — pool discovery.
+2. `GET /pools/{pool}/ohlcv/{timeframe}` — USD closes for the tracked mint, with `currency=usd`, `token={mint}`, and `include_empty_intervals=true`. Pages of 1000 candles walk backward with `before_timestamp`.
+3. `GET /tokens/{mint}` — symbol and name for a custom mint.
+
+Startup probes one SOL/USDC pool at `timeframe=second&aggregate=1`. A 401, 403, 429, or 5xx drops the process onto the public minute feed instead of failing the demo. Requests sit in a single queue (150ms apart on the pro host, 2.2s apart on the public host) with retry/backoff on 429. Responses are cached in memory and the route sets `Cache-Control: s-maxage` (10s paid, 60s public).
+
+Pools are kept only when the mint is the base token, liquidity and 24h volume are each above $20,000, and the quote is a USD stable (USDC, USDT, USD1, PYUSD, …) or SOL. LST and other non-numeraire quotes (bSOL, JitoSOL, POLLY, …) are removed. A mint with fewer than two qualifying pools is gated instead of being given a fake leader. Pools that trade on less than half the bars in the window are dropped for the same reason. At most six pools are estimated, so every Cholesky ordering is enumerated.
+
+## How Solana is used
+
+The unit of analysis is a **Solana mint** and the **Solana DEX pools** that trade it. Pool addresses, DEX identifiers (Orca, Raydium, Raydium CLMM, Meteora, PumpSwap, HumidiFi, ZeroFi, PancakeSwap, …), and the OHLCV itself are Solana on-chain market data, indexed by CoinGecko’s Solana network (`networks/solana`). Custom search takes any Solana base58 mint. No wallet is required to read the map: price discovery here is a property of the pools, not of a signer.
+
+## Methodology
+
+Full notes live at `/methodology`. Short version:
+
+- Log prices, reference = deepest pool. Spreads against that pool are the known cointegrating relations (law of one price).
+- VECM by OLS, lag chosen by AIC. One-second samples may use a longer lag.
+- **Hasbrouck information share:** fraction of efficient-price variance attributed to each pool. Because a Cholesky factor depends on ordering, the app reports the min and max over all `n!` orderings (`n ≤ 6`) and ranks by the renormalised midpoint. Non-overlapping bounds are badged **Leader**; overlapping bounds are **Contested**.
+- **Gonzalo–Granger component share:** the common-trend weights (left null of the adjustment matrix). A negative weight is flagged unreliable and the rank falls back to the information share.
+- **Lead–lag:** cross-correlation of standardised returns. Positive means that pool moved first. The replay lists the largest jumps and which pool printed them first.
+
+One-minute bars leave a lot of contemporaneous correlation, so the bounds stay wide. One-second bars are what collapse them. That comparison is the reason the Analyst key matters, and the map says so when you are on the public feed.
+
+The econometrics are a TypeScript port of `proto/leadlag.py`. `npm test` checks a synthetic market where venue A sees the shock immediately, B one bar later, and C two bars later (information share of A above 0.95), and checks numeric parity with the Python prototype on a saved panel.
+
+## API
+
+- `GET /api/tokens` — curated mints (PUMP, SOL, JUP, PENGU, RAY) and the resolution badge.
+- `GET /api/tokens?mint=<mint>` — custom Solana mint lookup.
+- `GET /api/pools?token=<mint>` — filtered pools, or a clean “needs two pools” gate.
+- `GET /api/map?token=<mint>&window=1h|6h|24h&res=auto` — shares, heatmap, tape, and event replay.
+- `GET /api/og?token=<mint>&window=6h` — share card (Open Graph image).
+
+## Screenshots
+
+PUMP, six-hour window, public one-minute feed. HumidiFi leads on the information-share midpoint; the bounds still overlap, so the race is contested — the one-minute sampling the page is warning about.
+
+![Token picker and resolution badge](docs/screenshots/header.png)
+
+![Pairwise lead-lag](docs/screenshots/heatmap.png)
+
+![Rebased prices and the shared crosshair](docs/screenshots/tape.png)
+
+![Share dialog and Open Graph card](docs/screenshots/share.png)
+
+Attribution on the data views and in the footer: **Data by CoinGecko API**.
+
+## Deploy
+
+The app is a Next.js 15 App Router project and deploys on Vercel with no extra adapter.
+
+1. Import the GitHub repo.
+2. Framework preset: Next.js. Build command `npm run build`.
+3. Add `COINGECKO_API_KEY` if you have the Analyst key. Omit it to ship the public minute feed.
+4. The map route is a Node.js function (`maxDuration = 60`). A cold 24h request pages OHLCV and can take most of that minute on the public limiter; 1h and 6h are one page per pool.
+
+## Prototype
+
+`proto/fetch.py` is the original keyless downloader. `proto/leadlag.py` is the reference VECM / Hasbrouck / Gonzalo–Granger / cross-correlation implementation. `proto/golden.py` regenerates `src/lib/econometrics/golden.json`.
+
+## License
+
+MIT. Market data remains subject to CoinGecko’s API terms. The hackathon key is personal, stays out of the repo, and is not shared.
