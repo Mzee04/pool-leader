@@ -20,11 +20,14 @@ export function Scoreboard({
   venues,
   status,
   ggReliable,
+  boundScale,
   refAddress,
 }: {
   venues: VenueResult[];
   status: "leader" | "contested";
   ggReliable: boolean;
+  /** Sum of raw bound midpoints, the shared divisor. */
+  boundScale?: number;
   refAddress: string;
 }) {
   const ordered = venues.slice().sort((a, b) => a.rank - b.rank);
@@ -93,7 +96,7 @@ export function Scoreboard({
                 </td>
                 <td className="py-4 pr-3 font-mono text-lg text-acid">{formatShare(venue.isMid)}</td>
                 <td className="py-4 pr-3">
-                  <Whisker lo={venue.isLo} hi={venue.isHi} mid={venue.isMidRaw} />
+                  <Whisker lo={venue.isLo} hi={venue.isHi} mid={venue.isMid} />
                   <p className="mt-1 font-mono text-[11px] text-muted">
                     {formatShare(venue.isLo)} – {formatShare(venue.isHi)}
                   </p>
@@ -132,7 +135,8 @@ export function Scoreboard({
         </dl>
       </details>
       <p className="mt-3 max-w-3xl text-xs text-muted">
-        Ordering bounds are the minimum and maximum Hasbrouck share across every Cholesky ordering of the pools. They
+        Ordering bounds are the minimum and maximum Hasbrouck share across every Cholesky ordering of the pools. The
+        shares and bounds are divided by the same factor (the sum of the pools’ raw midpoints{boundScale ? `, ${(boundScale * 100).toFixed(1)}% here` : ""}) so they sum to 100% and the headline share sits inside its bounds; raw bounds are in the JSON and CSV exports. They
         measure ordering ambiguity, not sampling uncertainty, and are not confidence intervals.
       </p>
       {!ggReliable ? (

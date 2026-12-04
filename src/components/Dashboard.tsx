@@ -14,8 +14,8 @@ import { ShareModal } from "@/components/ShareModal";
 import { CURATED_TOKENS, curatedByMint, findCurated, isSolanaMint } from "@/lib/tokens";
 import { isWindowId } from "@/lib/sampling";
 import { exportFileName, mapToCsv } from "@/lib/export";
-import { formatAgo, formatCoverage, formatTs } from "@/lib/format";
-import { isDemoSnapshot, SNAPSHOT_PATH, type DemoSnapshot } from "@/lib/snapshot";
+import { dedupeLabels, formatAgo, formatCoverage, formatTs, formatTsWat } from "@/lib/format";
+import { isDemoSnapshot, SNAPSHOT_PATH, snapshotBannerText, type DemoSnapshot } from "@/lib/snapshot";
 import type { MapResponse, PoolsResponse, Resolution, WindowId } from "@/lib/types";
 
 const WINDOWS: WindowId[] = ["1h", "6h", "24h"];
@@ -360,9 +360,13 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
           <div className="mt-4 border border-amber/50 bg-panel p-4">
             <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-amber">Saved demo snapshot, not live</p>
             <p className="mt-2 max-w-3xl text-sm leading-relaxed text-paper/90">
-              The live analysis is not available right now, so this is a saved real run for {snapshot.map.token.symbol} (
-              {snapshot.map.meta?.window ?? "window"}), captured {formatTs(Math.floor(snapshot.capturedAt / 1000))} ({formatAgo(now - snapshot.capturedAt)}).
-              Nothing below is current. Data by CoinGecko API.
+              {snapshotBannerText({
+                requested: { symbol: curatedByMint(mint)?.symbol ?? preview?.token.symbol ?? mint.slice(0, 4).toUpperCase(), window: windowId },
+                shown: { symbol: snapshot.map.token.symbol, window: snapshot.map.meta?.window ?? "6h" },
+                capturedWat: formatTsWat(Math.floor(snapshot.capturedAt / 1000)),
+                capturedUtc: formatTs(Math.floor(snapshot.capturedAt / 1000)),
+                age: formatAgo(now - snapshot.capturedAt),
+              })}
             </p>
             <button
               type="button"
@@ -399,6 +403,7 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
                 venues={sectionVenues}
                 status={map.status ?? "contested"}
                 ggReliable={map.meta.ggReliable}
+                boundScale={map.meta.boundScale}
                 refAddress={map.meta.refAddress}
               />
               <p className="mt-4 max-w-3xl text-sm leading-relaxed text-muted">{map.meta.caveat}</p>
@@ -410,7 +415,7 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
               {map.omitted?.length ? (
                 <p className="mt-3 max-w-3xl text-sm leading-relaxed text-muted">
                   Listed but not in this race:{" "}
-                  {map.omitted.map((pool) => `${pool.dexLabel} · ${pool.name}`).join("; ")}.{" "}
+                  {dedupeLabels(map.omitted.map((pool) => `${pool.dexLabel} · ${pool.name}`)).join("; ")}.{" "}
                   {omittedReason(map.omitted)}
                 </p>
               ) : null}
@@ -433,6 +438,7 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
                 pairThreshold={map.pairwise.threshold}
                 range={map.meta.corrThresholdRange}
                 draws={map.meta.nullDraws}
+                barSeconds={map.meta.resolution.barSeconds}
               />
             </section>
 

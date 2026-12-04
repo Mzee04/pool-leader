@@ -7,7 +7,7 @@ import { whoMovedFirst } from "./events";
 import { describeQuote, selectPools, type RawPool } from "./filters";
 import { buildPanel } from "./panel";
 import { cacheControlFor, samplingFor } from "./sampling";
-import { discoveryStatus } from "./status";
+import { discoveryStatus, normalizeBounds } from "./status";
 import { TtlCache } from "./ttl-cache";
 import { curatedByMint, dexLabel, isSolanaMint, MIN_ACTIVE_FRAC, MIN_OBS } from "./tokens";
 import type {
@@ -25,7 +25,7 @@ const NEEDS_TWO =
   "Price discovery needs a race. This mint has fewer than two liquid Solana pools quoted in USD or SOL, each with at least $20k of liquidity and 24h volume. LST and other non-pegged quotes are left out.";
 
 const INACTIVE =
-  "Fewer than two pools traded on at least half the bars in this window, so a lead-lag estimate would be mostly forward-filled prices. Try 24H, or a mint that prints on more venues.";
+  "Fewer than two pools traded on at least half the bars in this window, so a lead-lag estimate would be mostly forward-filled prices. This token may be too quiet right now: try another token, or check back later.";
 
 const SHORT =
   "The overlapping sample is too short to estimate a vector error-correction model. Try a longer window.";
@@ -313,6 +313,7 @@ async function computeMap(
   });
 
   const shortLabels = uniqueLabels(orderedPools.map((pool) => ({ ...pool, quoteSymbol: describeQuote(pool) })));
+  const shareBounds = normalizeBounds(discovery.isLo, discovery.isHi);
   const venues: VenueResult[] = orderedPools.map((pool, index) => ({
     dex: pool.dex,
     dexLabel: dexLabel(pool.dex),
@@ -323,10 +324,12 @@ async function computeMap(
     liquidityUsd: pool.liquidityUsd,
     volume24hUsd: pool.volume24hUsd,
     activity: activity[index] ?? 0,
-    isLo: discovery.isLo[index] ?? 0,
-    isHi: discovery.isHi[index] ?? 0,
+    isLo: shareBounds.lo[index] ?? 0,
+    isHi: shareBounds.hi[index] ?? 0,
     isMid: discovery.isMid[index] ?? 0,
     isMidRaw: discovery.isMidRaw[index] ?? 0,
+    isLoRaw: discovery.isLo[index] ?? 0,
+    isHiRaw: discovery.isHi[index] ?? 0,
     ggCs: discovery.ggCs[index] ?? 0,
     leadScore: discovery.score[index] ?? 0,
     meanAbsSpreadBps: meanAbs[index] ?? 0,
@@ -415,6 +418,7 @@ async function computeMap(
       generatedAt: client.clock(),
       cacheSeconds: mapTtlMs(used.source) / 1000,
       staleShare: shares.zeroVolume + shares.missing,
+      boundScale: shareBounds.scale,
       tradedShare: shares.traded,
       zeroVolumeShare: shares.zeroVolume,
       missingShare: shares.missing,

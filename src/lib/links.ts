@@ -12,7 +12,7 @@ export const GLOSSARY = {
   isMid:
     "IS mid: the pool's Hasbrouck information share, the fraction of the permanent price change it accounts for. Midpoint of the ordering bounds, normalized so all pools sum to 100%.",
   bounds:
-    "Ordering bounds: the lowest and highest share across every Cholesky ordering of the pools. They show how much the answer depends on an arbitrary ordering choice. They are not a confidence interval.",
+    "Ordering bounds: the lowest and highest share across every Cholesky ordering of the pools, divided by the same factor as the midpoint so the headline share always sits between them. They show how much the answer depends on an arbitrary ordering choice. They are not a confidence interval.",
   ggCs:
     "GG CS: Gonzalo–Granger component share, the weight of each pool in the common efficient price. A second, ordering-free view; unreliable when error correction is weak.",
   lead:

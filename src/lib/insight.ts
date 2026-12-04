@@ -96,9 +96,14 @@ export function buildInsight(args: {
     );
   } else {
     const nextHi = Math.max(...ranked.slice(1).map((venue) => venue.isHi));
-    sentences.push(
-      `Its lowest share across every ordering (${formatShare(top.isLo)}) is above every other pool's highest (${formatShare(nextHi)}).`,
-    );
+    // Bounds and headline share are on one scale, so the headline sits inside its own bounds. If a caller ever hands in
+    // a headline outside them, say nothing about the bounds rather than contradict the number shown.
+    const consistent = top.isMid >= top.isLo - 1e-9 && top.isMid <= top.isHi + 1e-9;
+    if (consistent) {
+      sentences.push(
+        `Its lowest share across every ordering (${formatShare(top.isLo)}) is above every other pool's highest (${formatShare(nextHi)}); all shares and bounds are normalized to sum to 100%.`,
+      );
+    }
   }
 
   return {

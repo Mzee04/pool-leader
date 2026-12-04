@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { formatAgo, formatShare, formatTs } from "@/lib/format";
+import { dedupeLabels, formatAgo, formatShare, formatTs, formatTsWat } from "@/lib/format";
 import type { ChallengeLevel, ChallengeResponse } from "@/lib/challenge-types";
 
 function LevelColumn({ level, highlight }: { level: ChallengeLevel; highlight: boolean }) {
@@ -145,7 +145,7 @@ export function ResolutionChallenge({
       {showSaved && snapshot ? (
         <p className="mt-4 border border-amber/40 bg-panel p-3 text-sm text-amber">
           Saved demo run, not live: {snapshot.challenge.token.symbol} over {formatTs(snapshot.challenge.startTs)} → {formatTs(snapshot.challenge.endTs)}, captured{" "}
-          {formatTs(Math.floor(snapshot.capturedAt / 1000))} ({formatAgo(now - snapshot.capturedAt)}).
+          {formatTsWat(Math.floor(snapshot.capturedAt / 1000))} ({formatTs(Math.floor(snapshot.capturedAt / 1000))}, {formatAgo(now - snapshot.capturedAt)}).
         </p>
       ) : null}
       {!snapshotOnly ? (
@@ -214,7 +214,7 @@ export function ResolutionChallenge({
           <p className="mt-1 font-mono text-[11px] text-muted">
             Pools: {result.pools.map((pool) => pool.shortLabel).join(", ")}
             {result.omitted.length
-              ? ` · left out (traded on under half of the 1-second bars): ${result.omitted.map((pool) => pool.name).join("; ")}`
+              ? ` · left out (traded on under half of the 1-second bars): ${dedupeLabels(result.omitted.map((pool) => pool.name)).join("; ")}`
               : ""}{" "}
             · Data by CoinGecko API
           </p>

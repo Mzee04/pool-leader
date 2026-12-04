@@ -4,7 +4,7 @@ import { CgHttpError, FeedChangedError, getClient, type Candle, type CoinGeckoCl
 import { discover, minObsFor } from "./econometrics";
 import { describeQuote, selectPools, type RawPool } from "./filters";
 import { buildPanel } from "./panel";
-import { discoveryStatus } from "./status";
+import { discoveryStatus, normalizeBounds } from "./status";
 import { TtlCache } from "./ttl-cache";
 import { curatedByMint, dexLabel, isSolanaMint, MIN_ACTIVE_FRAC, MIN_OBS } from "./tokens";
 import { uniqueLabels } from "./map";
@@ -91,12 +91,13 @@ export function analyseLevel(
   order.forEach((index, position) => {
     rank[index] = position + 1;
   });
+  const shareBounds = normalizeBounds(discovery.isLo, discovery.isHi);
   const venues = pools.map((pool, index) => ({
     address: pool.address,
     shortLabel: pool.shortLabel,
     isMid: discovery.isMid[index] ?? 0,
-    isLo: discovery.isLo[index] ?? 0,
-    isHi: discovery.isHi[index] ?? 0,
+    isLo: shareBounds.lo[index] ?? 0,
+    isHi: shareBounds.hi[index] ?? 0,
     rank: rank[index]!,
   }));
   const boundWidth = venues.reduce((sum, venue) => sum + Math.max(0, venue.isHi - venue.isLo), 0) / venues.length;
