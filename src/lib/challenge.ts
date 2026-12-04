@@ -5,6 +5,8 @@ import { discover, minObsFor } from "./econometrics";
 import { describeQuote, selectPools, type RawPool } from "./filters";
 import { buildPanel } from "./panel";
 import { discoveryStatus, normalizeBounds } from "./status";
+import { poolDisplayNames } from "./pool-labels";
+import { SCHEMA_VERSION } from "./schema";
 import { TtlCache } from "./ttl-cache";
 import { curatedByMint, dexLabel, isSolanaMint, MIN_ACTIVE_FRAC, MIN_OBS } from "./tokens";
 import { uniqueLabels } from "./map";
@@ -139,7 +141,7 @@ const inflight = new Map<string, Promise<ChallengeResponse>>();
 
 /** A finished, still-fresh run, if any. Lets the route skip rate limiting for cached reads. */
 export function cachedChallenge(mint: string, windowId: ChallengeWindow): ChallengeResponse | undefined {
-  return cache.get(`${mint}:${windowId}`, Date.now());
+  return cache.get(`v${SCHEMA_VERSION}:${mint}:${windowId}`, Date.now());
 }
 
 /** A fresh run is not allowed to recompute a result younger than this: nothing new could have finished. */
@@ -152,7 +154,7 @@ export async function runChallenge(
   options: { fresh?: boolean } = {},
 ): Promise<ChallengeResponse> {
   if (!isSolanaMint(mint)) throw new Error("Token must be a Solana mint address.");
-  const key = `${mint}:${windowId}`;
+  const key = `v${SCHEMA_VERSION}:${mint}:${windowId}`;
   const hit = cache.get(key, Date.now());
   if (hit && (!options.fresh || (hit.available && Date.now() - hit.generatedAt < FRESH_MIN_AGE_MS))) return hit;
   const pending = inflight.get(key);
@@ -221,10 +223,17 @@ export async function computeChallenge(mint: string, windowId: ChallengeWindow, 
   );
   const keptIndexes = fine.keep.slice().sort((a, b) => selected.pools[b]!.liquidityUsd - selected.pools[a]!.liquidityUsd);
   const keptPools: RawPool[] = keptIndexes.map((index) => selected.pools[index]!);
-  const labels = uniqueLabels(keptPools.map((pool) => ({ ...pool, quoteSymbol: describeQuote(pool) })));
+  const names = poolDisplayNames(
+    selected.pools.map((pool) => ({ address: pool.address, dexLabel: dexLabel(pool.dex), name: pool.name })),
+  );
+  const labels = uniqueLabels(
+    keptPools.map((pool) => ({ ...pool, quoteSymbol: describeQuote(pool) })),
+    selected.pools,
+  );
   const pools = keptPools.map((pool, index) => ({
     address: pool.address,
     shortLabel: labels[index]!,
+    displayName: names.get(pool.address),
     name: pool.name,
     dexLabel: dexLabel(pool.dex),
     quoteSymbol: describeQuote(pool),
@@ -232,7 +241,7 @@ export async function computeChallenge(mint: string, windowId: ChallengeWindow, 
   }));
   const omitted = fine.dropped.flatMap((item) => {
     const pool = selected.pools[item.index];
-    return pool ? [{ address: pool.address, name: `${dexLabel(pool.dex)} · ${pool.name}`, reason: item.reason }] : [];
+    return pool ? [{ address: pool.address, name: names.get(pool.address) ?? `${dexLabel(pool.dex)} · ${pool.name}`, reason: item.reason }] : [];
   });
   if (keptPools.length < 2) {
     return {
@@ -251,6 +260,7 @@ export async function computeChallenge(mint: string, windowId: ChallengeWindow, 
   );
   return {
     available: true,
+    schemaVersion: SCHEMA_VERSION,
     token,
     window: windowId,
     startTs: bounds.startTs,

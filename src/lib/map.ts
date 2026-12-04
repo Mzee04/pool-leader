@@ -8,6 +8,8 @@ import { describeQuote, selectPools, type RawPool } from "./filters";
 import { buildPanel } from "./panel";
 import { cacheControlFor, samplingFor } from "./sampling";
 import { discoveryStatus, normalizeBounds } from "./status";
+import { poolDisplayNames } from "./pool-labels";
+import { SCHEMA_VERSION } from "./schema";
 import { TtlCache } from "./ttl-cache";
 import { curatedByMint, dexLabel, isSolanaMint, MIN_ACTIVE_FRAC, MIN_OBS } from "./tokens";
 import type {
@@ -90,10 +92,14 @@ function summarize(identification: Identification): IdentificationSummary {
 }
 
 /** DEX label, extended with quote and address prefix wherever the same DEX appears more than once. */
-export function uniqueLabels(pools: Array<{ dex: string; address: string; quoteSymbol: string }>): string[] {
+export function uniqueLabels(
+  pools: Array<{ dex: string; address: string; quoteSymbol: string }>,
+  /** Every pool of the token, analysed or not: a pool that shares a DEX with an omitted one is labelled apart from it too. */
+  universe: Array<{ dex: string }> = pools,
+): string[] {
   const base = pools.map((pool) => dexLabel(pool.dex));
   const counts = new Map<string, number>();
-  base.forEach((label) => counts.set(label, (counts.get(label) ?? 0) + 1));
+  universe.forEach((pool) => counts.set(dexLabel(pool.dex), (counts.get(dexLabel(pool.dex)) ?? 0) + 1));
   const labels = pools.map((pool, index) => {
     const label = base[index]!;
     if ((counts.get(label) ?? 0) < 2) return label;
@@ -116,10 +122,15 @@ export function mapTtlMs(source: Resolution["source"]): number {
 }
 const mapInflight = new Map<string, Promise<MapResponse>>();
 
-function toSummary(pool: RawPool): PoolSummary {
+function displayNamesFor(pools: RawPool[]): Map<string, string> {
+  return poolDisplayNames(pools.map((pool) => ({ address: pool.address, dexLabel: dexLabel(pool.dex), name: pool.name })));
+}
+
+function toSummary(pool: RawPool, names?: Map<string, string>): PoolSummary {
   return {
     dex: pool.dex,
     dexLabel: dexLabel(pool.dex),
+    displayName: names?.get(pool.address),
     address: pool.address,
     name: pool.name,
     baseMint: pool.baseMint,
@@ -147,7 +158,7 @@ function gated(
   reason: NonNullable<MapResponse["reason"]>,
   message: string,
 ): MapResponse {
-  return { gated: true, reason, message, token, pools, omitted: [], venues: [], meta: undefined };
+  return { schemaVersion: SCHEMA_VERSION, gated: true, reason, message, token, pools, omitted: [], venues: [], meta: undefined };
 }
 
 function downsample(count: number, maxPoints: number): number[] {
@@ -181,7 +192,7 @@ export async function buildMap(
   }
   const baseResolution = await client.resolve();
   const sampling = samplingFor(baseResolution, windowId);
-  const key = `${mint}:${windowId}:${sampling.source}:${sampling.timeframe}:${sampling.aggregate}`;
+  const key = `v${SCHEMA_VERSION}:${mint}:${windowId}:${sampling.source}:${sampling.timeframe}:${sampling.aggregate}`;
   const hit = mapCache.get(key, Date.now());
   if (hit) return hit;
   const pending = mapInflight.get(key);
@@ -207,7 +218,8 @@ async function computeMap(
   const token = await resolveToken(client, mint);
   const raw = await client.getPools(mint);
   const selected = selectPools(raw, mint);
-  const pools = selected.pools.map(toSummary);
+  const names = displayNamesFor(selected.pools);
+  const pools = selected.pools.map((pool) => toSummary(pool, names));
   const resolution = await client.resolve();
   const effective = samplingFor(resolution, windowId);
 
@@ -260,10 +272,10 @@ async function computeMap(
   const coverage = coverageOf(bounds, used.barSeconds, panel.ts);
 
   const keptPools = panel.keep.map((index) => selected.pools[index]!).filter(Boolean);
-  const keptSummaries = keptPools.map(toSummary);
+  const keptSummaries = keptPools.map((pool) => toSummary(pool, names));
   const omitted = panel.dropped.flatMap((item) => {
     const pool = selected.pools[item.index];
-    return pool ? [{ ...toSummary(pool), reason: item.reason }] : [];
+    return pool ? [{ ...toSummary(pool, names), reason: item.reason }] : [];
   });
   if (keptPools.length < 2) {
     return { ...gated(token, pools, used, "inactive", INACTIVE), omitted, coverage };
@@ -312,11 +324,15 @@ async function computeMap(
     rankOf[item.index] = rank + 1;
   });
 
-  const shortLabels = uniqueLabels(orderedPools.map((pool) => ({ ...pool, quoteSymbol: describeQuote(pool) })));
+  const shortLabels = uniqueLabels(
+    orderedPools.map((pool) => ({ ...pool, quoteSymbol: describeQuote(pool) })),
+    selected.pools,
+  );
   const shareBounds = normalizeBounds(discovery.isLo, discovery.isHi);
   const venues: VenueResult[] = orderedPools.map((pool, index) => ({
     dex: pool.dex,
     dexLabel: dexLabel(pool.dex),
+    displayName: names.get(pool.address),
     address: pool.address,
     name: pool.name,
     label: `${dexLabel(pool.dex)} · ${pool.name} · ${pool.address.slice(0, 4)}`,
@@ -395,6 +411,7 @@ async function computeMap(
   });
 
   return {
+    schemaVersion: SCHEMA_VERSION,
     gated: false,
     token,
     pools,
@@ -453,7 +470,8 @@ export async function listPools(mint: string, client: CoinGeckoClient = getClien
   if (!isSolanaMint(mint)) throw new Error("Token must be a Solana mint address.");
   const token = await resolveToken(client, mint);
   const selected = selectPools(await client.getPools(mint), mint);
-  const pools = selected.pools.map(toSummary);
+  const listNames = displayNamesFor(selected.pools);
+  const pools = selected.pools.map((pool) => toSummary(pool, listNames));
   const resolution = await client.resolve();
   const gatedResponse = selected.eligible < 2;
   return {

@@ -1,4 +1,4 @@
-import { blockLabels, leadershipSummary } from "@/lib/diagnostics";
+import { blockLabels, leadershipSummary, shortBlockLabels } from "@/lib/diagnostics";
 import { formatShare, formatTs } from "@/lib/format";
 import { VENUE_COLORS } from "@/lib/tokens";
 import type { SubsampleStability, VenueResult } from "@/lib/types";
@@ -13,6 +13,7 @@ export function LeadershipOverTime({ stability, venues }: { stability: Subsample
   const blocks = stability.blocks;
   const seconds = stability.spans?.[0] ? stability.spans[0].end - stability.spans[0].start : 0;
   const labels = seconds > 0 ? blockLabels(blocks, seconds) : Array.from({ length: blocks }, (_, b) => `Window ${b + 1}`);
+  const short = seconds > 0 ? shortBlockLabels(blocks, seconds) : labels;
   const positions = stability.blockIndexes ?? stability.leaders.map((_, index) => index);
   const max = Math.max(0.1, ...stability.mids.flat());
   const top = Math.ceil(max * 10) / 10;
@@ -24,7 +25,7 @@ export function LeadershipOverTime({ stability, venues }: { stability: Subsample
     <figure>
       <figcaption className="font-mono text-[11px] uppercase tracking-[0.16em] text-muted">Leadership over time</figcaption>
       {summary ? <p className="mt-1 text-sm text-paper/85">{summary}</p> : null}
-      <svg viewBox={`0 0 ${W} ${H}`} className="mt-2 h-auto w-full" role="img" aria-label={`Information-share midpoint by sub-window. ${summary ?? ""}`}>
+      <svg viewBox={`0 0 ${W} ${H}`} className="mt-2 h-auto w-full overflow-visible" role="img" aria-label={`Information-share midpoint by sub-window. ${summary ?? ""}`}>
         <rect x="0" y="0" width={W} height={H} fill="#1c1e17" />
         {[0, top / 2, top].map((tick) => (
           <g key={tick}>
@@ -34,11 +35,17 @@ export function LeadershipOverTime({ stability, venues }: { stability: Subsample
             </text>
           </g>
         ))}
-        {labels.map((label, block) => (
-          <text key={label} x={x(block)} y={H - 8} textAnchor={block === blocks - 1 && blocks > 1 ? "end" : block === 0 ? "start" : "middle"} fill="#a39e90" fontSize="10" fontFamily="ui-monospace, monospace">
-            {label}
-          </text>
-        ))}
+        {labels.map((label, block) => {
+          const anchor = block === blocks - 1 && blocks > 1 ? "end" : block === 0 ? "start" : "middle";
+          const common = { x: x(block), y: H - 8, textAnchor: anchor as "start" | "middle" | "end", fill: "#a39e90", fontSize: 10, fontFamily: "ui-monospace, monospace" };
+          return (
+            <g key={label}>
+              {/* Compact ticks under 640px so the last label can never be cut off; full wording above. */}
+              <text {...common} className="sm:hidden">{short[block]}</text>
+              <text {...common} className="hidden sm:inline">{label}</text>
+            </g>
+          );
+        })}
         {venues.map((venue, index) => {
           const points = (stability.mids[index] ?? []).map((value, k) => [x(positions[k] ?? k), y(value)] as const);
           if (!points.length) return null;

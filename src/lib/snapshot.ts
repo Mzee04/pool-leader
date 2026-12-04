@@ -1,4 +1,5 @@
 import type { ChallengeResponse } from "./challenge-types";
+import { SCHEMA_VERSION } from "./schema";
 import type { MapResponse } from "./types";
 
 /**
@@ -23,6 +24,8 @@ export function isDemoSnapshot(value: unknown): value is DemoSnapshot {
   const map = item.map as MapResponse | undefined;
   return (
     item.version === 1 &&
+    map?.schemaVersion === SCHEMA_VERSION &&
+    (item.challenge === null || item.challenge?.schemaVersion === SCHEMA_VERSION) &&
     typeof item.capturedAt === "number" &&
     Boolean(map && !map.gated && map.meta && map.series && map.pairwise && map.events && map.venues?.length)
   );

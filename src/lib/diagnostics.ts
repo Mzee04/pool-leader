@@ -151,6 +151,15 @@ export function blockLabels(blocks: number, seconds: number): string[] {
   );
 }
 
+/** Compact tick labels for narrow screens: "0–2h", "2–4h", "4–6h" (or minutes for short windows). */
+export function shortBlockLabels(blocks: number, seconds: number): string[] {
+  const unit = seconds >= 3600 ? 3600 : 60;
+  const suffix = unit === 3600 ? "h" : "m";
+  const size = seconds / unit;
+  const num = (value: number) => (Number.isInteger(value) ? String(value) : value.toFixed(1));
+  return Array.from({ length: blocks }, (_, b) => `${num(b * size)}–${num((b + 1) * size)}${suffix}`);
+}
+
 function fmt(value: number, digits = 2): string {
   return Number.isFinite(value) ? value.toFixed(digits) : "—";
 }

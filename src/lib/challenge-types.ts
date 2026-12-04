@@ -27,11 +27,12 @@ export type ChallengeLevel = {
 export type ChallengeResponse =
   | {
       available: true;
+      schemaVersion?: number;
       token: TokenSummary;
       window: "1h";
       startTs: number;
       endTs: number;
-      pools: Array<{ address: string; shortLabel: string; name: string; dexLabel: string; quoteSymbol: string; liquidityUsd: number }>;
+      pools: Array<{ address: string; shortLabel: string; displayName?: string; name: string; dexLabel: string; quoteSymbol: string; liquidityUsd: number }>;
       omitted: Array<{ address: string; name: string; reason: string }>;
       levels: ChallengeLevel[];
       comparison: {

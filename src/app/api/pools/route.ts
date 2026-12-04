@@ -4,6 +4,7 @@ import { z } from "zod";
 import { errorResponse } from "@/lib/http";
 import { listPools } from "@/lib/map";
 import { cacheHeadersFor } from "@/lib/sampling";
+import { SCHEMA_VERSION } from "@/lib/schema";
 import { isSolanaMint } from "@/lib/tokens";
 
 export const runtime = "nodejs";
@@ -21,8 +22,9 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const query = Query.parse({ token: url.searchParams.get("token") ?? "" });
     const listed = await listPools(query.token);
+    const versioned = url.searchParams.get("v") === String(SCHEMA_VERSION);
     return NextResponse.json(listed, {
-      headers: cacheHeadersFor(listed.resolution.source),
+      headers: versioned ? cacheHeadersFor(listed.resolution.source) : { "Cache-Control": "no-store" },
     });
   } catch (error) {
     return errorResponse(error);

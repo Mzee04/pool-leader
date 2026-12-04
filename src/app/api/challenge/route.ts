@@ -5,6 +5,7 @@ import { cachedChallenge, runChallenge } from "@/lib/challenge";
 import { errorResponse } from "@/lib/http";
 import { clientKey } from "@/lib/rate-limit";
 import { SharedRateLimiter } from "@/lib/shared-limit";
+import { SCHEMA_VERSION } from "@/lib/schema";
 import { isSolanaMint } from "@/lib/tokens";
 
 export const runtime = "nodejs";
@@ -34,7 +35,8 @@ export async function GET(request: Request) {
       );
     }
     const result = await runChallenge(query.token, "1h", undefined, { fresh });
-    const headers: Record<string, string> = result.available && !fresh
+    const versioned = url.searchParams.get("v") === String(SCHEMA_VERSION);
+    const headers: Record<string, string> = result.available && !fresh && versioned
       ? {
           "Cache-Control": "public, s-maxage=300, stale-while-revalidate=300",
           "CDN-Cache-Control": "public, s-maxage=300, stale-while-revalidate=300",

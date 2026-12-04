@@ -7,6 +7,7 @@ import { clientKey } from "@/lib/rate-limit";
 import { SharedRateLimiter } from "@/lib/shared-limit";
 import { isSolanaMint } from "@/lib/tokens";
 import { cacheHeadersFor, isWindowId } from "@/lib/sampling";
+import { SCHEMA_VERSION } from "@/lib/schema";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -41,8 +42,12 @@ export async function GET(request: Request) {
     });
     const map = await buildMap(query.token, query.window);
     const source = map.meta?.resolution.source ?? "geckoterminal";
+    // Only requests that name the current schema (`v=`) may sit in the shared CDN cache. An unversioned or older URL is
+    // what a stale tab or an old cached link sends: it is answered from the server's own 30 s cache but never stored at the
+    // edge, so an entry written by an older build cannot be replayed for it.
+    const versioned = url.searchParams.get("v") === String(SCHEMA_VERSION);
     return NextResponse.json(map, {
-      headers: cacheHeadersFor(source),
+      headers: versioned ? cacheHeadersFor(source) : { "Cache-Control": "no-store" },
     });
   } catch (error) {
     return errorResponse(error);

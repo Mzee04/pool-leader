@@ -4,6 +4,7 @@ import { CoinGeckoClient, DeadlineError, FeedChangedError, MAX_BARS_PER_POOL, PA
 import { mulberry32 } from "./econometrics/linalg";
 import { fakeFeed, type FakePool } from "./feed.fixture";
 import { analysisBounds, buildMap, uniqueLabels } from "./map";
+import { SCHEMA_VERSION } from "./schema";
 import { samplingFor } from "./sampling";
 import { CURATED_TOKENS, SOL_MINT, base58ByteLength, isSolanaMint } from "./tokens";
 import type { Resolution, WindowId } from "./types";
@@ -143,8 +144,8 @@ describe("headline share and ordering bounds share one scale", () => {
       { address: address("Hb"), dex: "raydium", price: price(1) },
       { address: address("Hc"), dex: "meteora", price: price(2) },
     ];
-    const feed = fakeFeed({ mint: JUP, pools, nowSec: () => NOW, honourLimit: true });
-    const map = await buildMap(JUP, "1h", client(feed.fetchImpl));
+    const feed = fakeFeed({ mint: RAY, pools, nowSec: () => NOW, honourLimit: true });
+    const map = await buildMap(RAY, "1h", client(feed.fetchImpl));
     expect(map.gated).toBeFalsy();
     for (const venue of map.venues) {
       expect(venue.isLo).toBeLessThanOrEqual(venue.isMid + 1e-12);
@@ -153,6 +154,38 @@ describe("headline share and ordering bounds share one scale", () => {
       expect(venue.isLo).toBeCloseTo((venue.isLoRaw ?? 0) / (map.meta?.boundScale ?? 1), 10);
     }
     expect(map.venues.reduce((sum, venue) => sum + venue.isMid, 0)).toBeCloseTo(1, 8);
+  });
+});
+
+describe("duplicate pools on one DEX", () => {
+  it("never labels an analysed pool and an omitted pool of the same DEX and pair alike", async () => {
+    const price = market(60, 5);
+    const end = Math.floor(NOW / 60) * 60 - 60;
+    const pools: FakePool[] = [
+      { address: address("Ha"), dex: "orca", price: price(0) },
+      { address: address("Mk"), dex: "meteora", price: price(1) },
+      { address: address("Mo"), dex: "meteora", price: price(0), firstTs: end - 7 * 60 },
+    ];
+    const feed = fakeFeed({ mint: PUMP, pools, nowSec: () => NOW, honourLimit: true });
+    const map = await buildMap(PUMP, "1h", client(feed.fetchImpl));
+    expect(map.schemaVersion).toBe(SCHEMA_VERSION);
+    expect(map.omitted?.map((pool) => pool.address)).toEqual([address("Mo")]);
+    const names = [...map.venues.map((venue) => venue.displayName), ...(map.omitted ?? []).map((pool) => pool.displayName)];
+    expect(new Set(names).size).toBe(names.length);
+    const kept = map.venues.find((venue) => venue.address === address("Mk"))!;
+    expect(kept.displayName).toContain("…)");
+    expect(kept.shortLabel).not.toBe("Meteora");
+    expect(map.omitted![0]!.displayName).toContain("…)");
+    expect(map.omitted![0]!.displayName).not.toBe(kept.displayName);
+    expect(map.pools.every((pool) => pool.displayName)).toBe(true);
+  });
+
+  it("stamps gated responses with the schema too", async () => {
+    const price = market(60, 5);
+    const feed = fakeFeed({ mint: PUMP, pools: [{ address: address("Ha"), dex: "orca", price: price(0) }], nowSec: () => NOW, honourLimit: true });
+    const map = await buildMap(PUMP, "6h", client(feed.fetchImpl));
+    expect(map.gated).toBe(true);
+    expect(map.schemaVersion).toBe(SCHEMA_VERSION);
   });
 });
 
