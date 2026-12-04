@@ -106,18 +106,76 @@ export function cholesky(a: Mat): Mat {
   return L;
 }
 
-const JITTERS = [1e-18, 1e-12, 1e-8, 1e-6, 1e-4];
+/**
+ * Ridge added to the diagonal when a covariance is numerically semi-definite,
+ * expressed relative to the mean diagonal so the same rule works for 1-second
+ * and 1-minute log returns. The first attempt adds nothing.
+ */
+export const RELATIVE_JITTERS = [0, 1e-14, 1e-12, 1e-10, 1e-8];
 
-export function choleskyWithJitter(a: Mat): Mat {
+/** Above this relative ridge the factor is mostly regularization, not data. */
+export const MAX_RELATIVE_JITTER = 1e-8;
+
+export type RegularizedCholesky = {
+  L: Mat;
+  /** Absolute ridge that was added to the diagonal. */
+  jitter: number;
+  /** Ridge divided by the mean diagonal. 0 when the matrix factored as is. */
+  relativeJitter: number;
+};
+
+/**
+ * Cholesky with a scale-relative ridge. Throws when the matrix has no variance
+ * (mean diagonal not positive) or needs more than MAX_RELATIVE_JITTER of ridge,
+ * so regularization can never invent the variance a share is computed from.
+ */
+export function choleskyRegularized(a: Mat): RegularizedCholesky {
+  const n = a.length;
+  let trace = 0;
+  for (let i = 0; i < n; i++) trace += a[i][i];
+  const scale = trace / Math.max(1, n);
+  if (!(scale > 0) || !Number.isFinite(scale)) {
+    throw new Error("Covariance has no variance to factor");
+  }
   let last: unknown;
-  for (const jitter of JITTERS) {
+  for (const relative of RELATIVE_JITTERS) {
+    const jitter = relative * scale;
     try {
-      return cholesky(addDiag(a, jitter));
+      return { L: cholesky(relative === 0 ? a : addDiag(a, jitter)), jitter, relativeJitter: relative };
     } catch (error) {
       last = error;
     }
   }
   throw last instanceof Error ? last : new Error("Cholesky failed");
+}
+
+export function choleskyWithJitter(a: Mat): Mat {
+  return choleskyRegularized(a).L;
+}
+
+/** Eigenvalues of a symmetric matrix, ascending. */
+export function symmetricEigenvalues(a: Mat): number[] {
+  return jacobiEigen(a).values.slice().sort((x, y) => x - y);
+}
+
+/**
+ * Singular values of an n×k matrix (k ≤ n), descending, from the k×k Gram matrix.
+ */
+export function singularValues(a: Mat): number[] {
+  const n = a.length;
+  const k = a[0]?.length ?? 0;
+  const gram = zeros(k, k);
+  for (let i = 0; i < k; i++) {
+    for (let j = i; j < k; j++) {
+      let sum = 0;
+      for (let r = 0; r < n; r++) sum += a[r][i] * a[r][j];
+      gram[i][j] = sum;
+      gram[j][i] = sum;
+    }
+  }
+  return symmetricEigenvalues(gram)
+    .map((value) => Math.sqrt(Math.max(0, value)))
+    .sort((x, y) => y - x);
 }
 
 /** log det of a symmetric positive definite matrix, via Cholesky (no underflow). */

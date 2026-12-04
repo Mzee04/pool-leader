@@ -10,6 +10,7 @@ import { Scoreboard } from "@/components/Scoreboard";
 import { ShareModal } from "@/components/ShareModal";
 import { CURATED_TOKENS, curatedByMint, isSolanaMint } from "@/lib/tokens";
 import { isWindowId } from "@/lib/sampling";
+import { formatCoverage } from "@/lib/format";
 import type { MapResponse, PoolsResponse, Resolution, WindowId } from "@/lib/types";
 
 const WINDOWS: WindowId[] = ["1h", "6h", "24h"];
@@ -233,6 +234,9 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
           <div className="border border-amber/40 bg-panel p-5">
             <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-amber">{gatedKicker(map.reason)}</p>
             <p className="mt-2 max-w-2xl font-serif text-3xl leading-tight">{map.message}</p>
+            {map.coverage ? (
+              <p className="mt-3 font-mono text-xs text-muted">{formatCoverage(map.coverage)}. Data by CoinGecko API.</p>
+            ) : null}
             {map.pools.length ? (
               <ul className="mt-4 space-y-1 font-mono text-sm text-muted">
                 {map.pools.map((pool) => (
@@ -262,8 +266,9 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
                 refAddress={map.meta.refAddress}
               />
               <p className="mt-4 max-w-3xl text-sm leading-relaxed text-muted">{map.meta.caveat}</p>
+              <p className="mt-2 font-mono text-xs text-muted">{formatCoverage(map.meta.coverage)}.</p>
               <p className="mt-2 font-mono text-xs text-muted">
-                Mean bound width {(map.meta.boundWidth * 100).toFixed(1)} pp. Reference pool {map.meta.refAddress.slice(0, 4)}.
+                Mean ordering-bound width {(map.meta.boundWidth * 100).toFixed(1)} pp. Reference pool {map.meta.refAddress.slice(0, 4)}.
                 Data by CoinGecko API.
               </p>
               {map.omitted?.length ? (
@@ -312,6 +317,7 @@ function gatedKicker(reason: MapResponse["reason"]): string {
   if (reason === "inactive") return "Too little overlapping activity";
   if (reason === "short_sample") return "Sample is too short";
   if (reason === "unstable") return "Shares were not stable";
+  if (reason === "unidentified") return "Not enough evidence to name a leader";
   return "Needs two liquid pools";
 }
 

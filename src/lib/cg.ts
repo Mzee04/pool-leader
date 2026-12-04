@@ -34,6 +34,10 @@ export type TokenMeta = {
 };
 
 const QUEUE_BUDGET_MS = 40_000;
+/** GeckoTerminal / CoinGecko onchain OHLCV page size ceiling. */
+export const PAGE_LIMIT = 1000;
+/** Hard ceiling on bars per pool per analysis (eight pages). No offered window needs more than 3,600. */
+export const MAX_BARS_PER_POOL = 8000;
 const PUBLIC_COOLDOWN_MS = 5 * 60_000;
 
 export class CgHttpError extends Error {
@@ -43,6 +47,25 @@ export class CgHttpError extends Error {
   ) {
     super(message);
     this.name = "CgHttpError";
+  }
+}
+
+/** The paid feed was pinned for this job but the client has stepped down to the public feed. */
+export class FeedChangedError extends Error {
+  constructor(
+    readonly pinned: DataSource,
+    readonly current: DataSource,
+  ) {
+    super(`The ${pinned} feed failed mid-analysis; restarting on ${current}.`);
+    this.name = "FeedChangedError";
+  }
+}
+
+/** The analysis would run past its time budget. */
+export class DeadlineError extends CgHttpError {
+  constructor() {
+    super("The data feed is slow right now, so the map stopped before the 60-second limit. Try again in a moment.", 503);
+    this.name = "DeadlineError";
   }
 }
 
@@ -198,6 +221,11 @@ export class CoinGeckoClient {
     this.ohlcvTtlMs = deps.ohlcvTtlMs ?? 60_000;
   }
 
+  /** Wall clock in ms, injectable for tests. Every pool in one analysis shares one cutoff read from here. */
+  clock(): number {
+    return this.now();
+  }
+
   hasKey(): boolean {
     return this.key.length > 0;
   }
@@ -220,11 +248,10 @@ export class CoinGeckoClient {
       await this.probeSecond();
       this.resolution = PRO_RESOLUTION;
     } catch (error) {
-      if (error instanceof CgHttpError && this.shouldFallBack(error)) {
-        this.downgrade(error);
-      } else {
-        throw error;
-      }
+      // Any probe failure (refusal, 404 on the probe pool, network error) means
+      // 1-second support is unproven. Serve the public minute feed rather than
+      // failing the request; auth refusals stick, anything else retries in five minutes.
+      this.downgrade(error instanceof CgHttpError ? error : new CgHttpError("Second-resolution probe failed", 502));
     }
     return this.resolution ?? PUBLIC_RESOLUTION;
   }
@@ -276,56 +303,79 @@ export class CoinGeckoClient {
     return merged;
   }
 
+  /**
+   * Candles for one pool inside `[startTs, endTs]` (bar open times, inclusive)
+   * from exactly one pinned source and resolution.
+   *
+   * - The first page asks for bars at or before `endTs` (GeckoTerminal's
+   *   `before_timestamp` is inclusive), so the unfinished current bar is never read.
+   * - Each page asks only for the bars still missing, and everything outside the
+   *   window is trimmed before returning.
+   * - If the pinned paid feed fails on any page with a fallback-worthy status,
+   *   the client steps down to the public feed and throws `FeedChangedError`.
+   *   The caller restarts the whole panel at the public resolution; candles from
+   *   two feeds or two resolutions are never mixed.
+   */
   async getOhlcv(args: {
     pool: string;
     mint: string;
+    source: DataSource;
     timeframe: "second" | "minute";
     aggregate: number;
-    bars: number;
-    /** Window length in seconds. A mid-request fallback recomputes the bar count from this. */
-    windowSeconds?: number;
+    startTs: number;
+    endTs: number;
+    deadlineAt?: number;
   }): Promise<Candle[]> {
     await this.resolve();
-    const timeframe = this.usingPro() ? args.timeframe : "minute";
-    const aggregate = this.usingPro() ? args.aggregate : 1;
-    const barSeconds = timeframe === "second" ? Math.max(1, aggregate) : 60 * Math.max(1, aggregate);
-    const wanted =
-      args.windowSeconds && args.windowSeconds > 0
-        ? Math.max(2, Math.ceil(args.windowSeconds / barSeconds))
-        : Math.max(2, args.bars);
+    if (args.source === "geckoterminal" && args.timeframe !== "minute") {
+      throw new Error("The public feed only serves minute candles.");
+    }
+    const barSeconds = args.timeframe === "second" ? Math.max(1, args.aggregate) : 60 * Math.max(1, args.aggregate);
+    if (!(args.endTs >= args.startTs)) return [];
+    const wanted = Math.floor((args.endTs - args.startTs) / barSeconds) + 1;
+    if (wanted > MAX_BARS_PER_POOL) {
+      throw new Error(`Refusing to page ${wanted} bars for one pool (cap ${MAX_BARS_PER_POOL}).`);
+    }
+    const maxPages = Math.ceil(wanted / PAGE_LIMIT) + 1;
     const collected = new Map<number, Candle>();
-    let before: number | undefined;
+    let before = args.endTs;
     let pages = 0;
-    const maxPages = Math.min(8, Math.ceil(wanted / 1000) + 1);
 
     while (collected.size < wanted && pages < maxPages) {
-      const limit = Math.min(1000, wanted);
+      if (this.source() !== args.source) throw new FeedChangedError(args.source, this.source());
+      const limit = Math.min(PAGE_LIMIT, wanted - collected.size);
       const params = new URLSearchParams({
-        aggregate: String(aggregate),
+        aggregate: String(args.aggregate),
         limit: String(limit),
         currency: "usd",
         token: args.mint,
         include_empty_intervals: "true",
+        before_timestamp: String(before),
       });
-      if (before !== undefined) params.set("before_timestamp", String(before));
-      const path = `/networks/solana/pools/${args.pool}/ohlcv/${timeframe}?${params.toString()}`;
+      const path = `/networks/solana/pools/${args.pool}/ohlcv/${args.timeframe}?${params.toString()}`;
       let body: unknown;
       try {
-        body = await this.getJson(path, this.ohlcvTtlMs);
+        body = await this.getJson(path, this.ohlcvTtlMs, args.deadlineAt);
       } catch (error) {
-        if (pages === 0 && error instanceof CgHttpError && this.usingPro() && this.shouldFallBack(error)) {
-          this.downgrade(error);
-          return this.getOhlcv({ ...args, timeframe: "minute", aggregate: 1 });
+        if (args.source === "coingecko" && error instanceof CgHttpError && !(error instanceof DeadlineError) && this.shouldFallBack(error)) {
+          // Another pool may already have stepped the client down; either way this job restarts on public.
+          if (this.usingPro()) this.downgrade(error);
+          throw new FeedChangedError(args.source, this.source());
         }
         throw error;
       }
       const candles = parseOhlcv(body);
       pages++;
       if (!candles.length) break;
-      for (const candle of candles) collected.set(candle.ts, candle);
-      const oldest = candles.reduce((min, candle) => Math.min(min, candle.ts), Number.POSITIVE_INFINITY);
+      let oldest = Number.POSITIVE_INFINITY;
+      for (const candle of candles) {
+        if (candle.ts < oldest) oldest = candle.ts;
+        if (candle.ts < args.startTs || candle.ts > args.endTs) continue;
+        collected.set(candle.ts, candle);
+      }
+      if (oldest <= args.startTs) break;
       const nextBefore = oldest - 1;
-      if (before !== undefined && nextBefore >= before) break;
+      if (nextBefore >= before) break;
       before = nextBefore;
       if (candles.length < limit) break;
     }
@@ -377,7 +427,7 @@ export class CoinGeckoClient {
     return this.usingPro() ? "coingecko" : "geckoterminal";
   }
 
-  private async getJson(path: string, ttlMs: number): Promise<unknown> {
+  private async getJson(path: string, ttlMs: number, deadlineAt?: number): Promise<unknown> {
     const source = this.source();
     const url = `${source === "coingecko" ? PRO_ORIGIN : PUBLIC_ORIGIN}${path}`;
     const key = `${source}:${url}`;
@@ -385,7 +435,7 @@ export class CoinGeckoClient {
     if (cached !== undefined) return cached;
     const pending = this.inflight.get(key);
     if (pending) return pending;
-    const task = this.schedule(source, () => this.fetchJson(url, source))
+    const task = this.schedule(source, () => this.fetchJson(url, source, deadlineAt), deadlineAt)
       .then((value) => {
         this.cache.set(key, value, this.now() + ttlMs);
         return value;
@@ -397,7 +447,7 @@ export class CoinGeckoClient {
     return task;
   }
 
-  private schedule<T>(source: DataSource, fn: () => Promise<T>): Promise<T> {
+  private schedule<T>(source: DataSource, fn: () => Promise<T>, deadlineAt?: number): Promise<T> {
     const gap = source === "coingecko" ? this.proGapMs : this.publicGapMs;
     if (this.depth * gap > QUEUE_BUDGET_MS) {
       return Promise.reject(new CgHttpError("The data feed is busy. Try again in a moment.", 429));
@@ -406,6 +456,7 @@ export class CoinGeckoClient {
     const run = this.tail.then(async () => {
       try {
         const wait = this.nextAt - this.now();
+        if (deadlineAt !== undefined && this.now() + Math.max(0, wait) >= deadlineAt) throw new DeadlineError();
         if (wait > 0) await this.sleep(wait);
         this.nextAt = this.now() + gap;
         return await fn();
@@ -420,7 +471,7 @@ export class CoinGeckoClient {
     return run;
   }
 
-  private async fetchJson(url: string, source: DataSource): Promise<unknown> {
+  private async fetchJson(url: string, source: DataSource, deadlineAt?: number): Promise<unknown> {
     const headers: Record<string, string> = {
       Accept: source === "geckoterminal" ? "application/json;version=20230302" : "application/json",
       "User-Agent": "pool-leader/1.0",
@@ -430,17 +481,20 @@ export class CoinGeckoClient {
     let lastError: unknown;
     const attempts = this.backoffMs.length + 1;
     for (let attempt = 0; attempt < attempts; attempt++) {
+      const left = deadlineAt === undefined ? 25_000 : Math.min(25_000, deadlineAt - this.now());
+      if (left <= 0) throw new DeadlineError();
       try {
         const response = await this.fetchImpl(url, {
           headers,
           cache: "no-store",
-          signal: AbortSignal.timeout(25_000),
+          signal: AbortSignal.timeout(left),
         });
         if (response.status === 429 && attempt < attempts - 1) {
           const retryAfter = Number(response.headers.get("retry-after"));
           const wait = Number.isFinite(retryAfter) && retryAfter > 0
             ? Math.min(15_000, retryAfter * 1000)
             : this.backoffMs[attempt] ?? 1000;
+          if (deadlineAt !== undefined && this.now() + wait >= deadlineAt) throw new DeadlineError();
           await this.sleep(wait);
           continue;
         }
@@ -452,7 +506,9 @@ export class CoinGeckoClient {
         lastError = error;
         if (error instanceof CgHttpError) throw error;
         if (attempt < attempts - 1) {
-          await this.sleep(this.backoffMs[attempt] ?? 1000);
+          const wait = this.backoffMs[attempt] ?? 1000;
+          if (deadlineAt !== undefined && this.now() + wait >= deadlineAt) throw new DeadlineError();
+          await this.sleep(wait);
           continue;
         }
       }

@@ -3,6 +3,7 @@ import { ImageResponse } from "next/og";
 import { buildMap } from "@/lib/map";
 import { isWindowId } from "@/lib/sampling";
 import { CURATED_TOKENS, curatedByMint, isSolanaMint } from "@/lib/tokens";
+import { logSafe } from "@/lib/http";
 import type { MapResponse } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -20,8 +21,10 @@ export async function GET(request: Request) {
   let failure: string | null = null;
   try {
     map = await buildMap(mint, windowId);
-  } catch {
+  } catch (error) {
     failure = "Tape unavailable";
+    // Server log only. The message is redacted the same way the JSON routes redact it.
+    console.error("[og] buildMap failed", { mint, windowId, error: logSafe(error) });
   }
 
   const symbol = map?.token.symbol ?? curatedByMint(mint)?.symbol ?? mint.slice(0, 4).toUpperCase();
@@ -61,7 +64,7 @@ export async function GET(request: Request) {
           {venues.map((venue) => (
             <div key={venue.address} style={{ display: "flex", justifyContent: "space-between", fontSize: 32 }}>
               <div style={{ display: "flex" }}>
-                {String(venue.rank).padStart(2, "0")}  {venue.dexLabel}
+                {String(venue.rank).padStart(2, "0")}  {venue.shortLabel}
               </div>
               <div style={{ display: "flex", color: "#d6ff4a" }}>{(venue.isMid * 100).toFixed(1)}%</div>
             </div>

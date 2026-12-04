@@ -2,14 +2,20 @@ export type ReplayEvent = {
   /** Index into the return array (price index is this + 1). */
   returnIndex: number;
   returnBps: number;
+  /** First venue in column order among `leaders`. Only meaningful when `simultaneous` is false. */
   leader: number;
+  /** Every venue that crossed the threshold on the earliest bar. */
+  leaders: number[];
+  /** True when two or more venues moved on the same bar, so the bar size cannot order them. */
+  simultaneous: boolean;
   lagBars: Array<number | null>;
 };
 
 /**
  * Largest absolute venue returns, clustered so one jump is one event.
  * A venue "moved" at the first bar in the window whose signed return clears
- * 40% of the trigger jump. The earliest of those bars repriced first.
+ * 40% of the trigger jump. The earliest of those bars repriced first; when
+ * several venues share that bar the order is unresolved at this resolution.
  */
 export function whoMovedFirst(logP: number[][], topN = 6, windowBars = 6): ReplayEvent[] {
   const T = logP.length;
@@ -65,11 +71,15 @@ export function whoMovedFirst(logP: number[][], topN = 6, windowBars = 6): Repla
       }
       const hits = passage.filter((value): value is number => value !== null);
       const first = hits.length ? Math.min(...hits) : index;
-      const leader = passage.findIndex((value) => value === first);
+      const leaders = hits.length
+        ? passage.flatMap((value, venue) => (value === first ? [venue] : []))
+        : [trigger];
       return {
         returnIndex: index,
         returnBps: (row[trigger] ?? 0) * 1e4,
-        leader: leader >= 0 ? leader : trigger,
+        leader: leaders[0]!,
+        leaders,
+        simultaneous: leaders.length > 1,
         lagBars: passage.map((value) => (value === null ? null : value - first)),
       };
     });

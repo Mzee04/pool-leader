@@ -36,7 +36,7 @@ export function Heatmap({
             <th className="p-2" />
             {order.map(({ venue }) => (
               <th key={venue.address} className="p-2 font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-muted">
-                {venue.dexLabel}
+                {venue.shortLabel}
               </th>
             ))}
           </tr>
@@ -44,7 +44,7 @@ export function Heatmap({
         <tbody>
           {order.map(({ venue, index: row }) => (
             <tr key={venue.address}>
-              <th className="p-2 pr-3 text-left font-serif text-base font-medium">{venue.dexLabel}</th>
+              <th className="p-2 pr-3 text-left font-serif text-base font-medium">{venue.shortLabel}</th>
               {order.map(({ index: col, venue: other }) => {
                 const same = row === col;
                 const lag = lagSeconds[row]?.[col] ?? 0;
@@ -56,8 +56,8 @@ export function Heatmap({
                       style={{ background: same ? "transparent" : color(score) }}
                       title={
                         same
-                          ? venue.dexLabel
-                          : `${venue.dexLabel} vs ${other.dexLabel}: lag ${formatLag(lag)}, score ${formatSigned(score, 3)}`
+                          ? venue.shortLabel
+                          : `${venue.shortLabel} vs ${other.shortLabel}: lag ${formatLag(lag)}, score ${formatSigned(score, 3)}`
                       }
                     >
                       {same ? (

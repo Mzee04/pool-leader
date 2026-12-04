@@ -56,15 +56,35 @@ export default function MethodologyPage() {
         <p>
           Hasbrouck’s information share gives each venue the fraction of Var(ψ ε) attributed to it by a Cholesky factor
           of Ω. That fraction depends on the ordering of venues. We evaluate every ordering when there are six or fewer
-          pools (6! = 720) and report the minimum, the maximum, and the midpoint. Midpoints are renormalised so the
+          pools (6! = 720) and report the minimum, the maximum, and the midpoint. These are ordering bounds, not
+          confidence intervals: they say how much the answer depends on the arbitrary ordering, not how much it would move
+          in another sample. Midpoints are renormalised so the
           scoreboard sums to 100%. A venue is the <em>Leader</em> when its lower bound sits strictly above the
           every other venue’s upper bound. Otherwise the race is <em>Contested</em>.
         </p>
         <p>
-          Why one-second candles matter: inside a one-minute bar the pools move together, Ω is strongly correlated, and
-          the Cholesky bounds fan out. At one second that contemporaneous correlation shrinks and the bounds collapse
-          (Hasbrouck 1995, 2003). The same token can look undecided on the public minute feed and decided once the
-          Analyst second feed is on. The map prints the mean width of the bounds so you can see which regime you are in.
+          Why one-second candles might matter: inside a one-minute bar the pools move together, Ω is strongly correlated,
+          and the ordering bounds fan out. Our working hypothesis, following Hasbrouck (1995, 2003), is that at one second
+          that contemporaneous correlation shrinks and the bounds narrow. It is a hypothesis, not a guarantee: some
+          tokens may stay contested at any resolution. The map prints the mean width of the bounds so you can see which
+          regime you are in.
+        </p>
+      </Section>
+
+      <Section title="When no leader is named">
+        <p>
+          Shares are only shown when the model is identified. The map refuses to rank pools when any pool&rsquo;s price
+          never moved in the window, when a spread against the reference does not mean-revert (augmented
+          Dickey&ndash;Fuller, 1% level), when the adjustment matrix α is rank-deficient or near zero, when the residual
+          covariance Ω is singular, or when a Cholesky factor would need more than a tiny ridge (10<sup>−8</sup> of the
+          mean residual variance). In those cases any share would come from numerical fix-ups rather than trades, so the
+          page says there is not enough evidence to name a leader.
+        </p>
+        <p>
+          Every pool is read with one shared cutoff: the last fully closed bar. Pools are judged for activity over the
+          whole requested window before their overlap is taken, and the page shows the window actually analysed. If the
+          paid feed fails part-way, the whole panel is re-read from the public minute feed, so one analysis never mixes
+          sources or resolutions.
         </p>
       </Section>
 
@@ -85,7 +105,8 @@ export default function MethodologyPage() {
           squared positive-lag correlations in each direction. Positive means i leads j. The heatmap’s large figure is
           the lag of the strongest correlation, already converted to seconds or minutes. The “who moved first” tape is
           the same idea on single jumps: around each large return, the pool that first prints 40% of that move is the
-          one that repriced.
+          one that repriced. If several pools cross on the same bar, the replay reports a simultaneous move whose order
+          is unresolved at that resolution.
         </p>
       </Section>
 

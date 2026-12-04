@@ -73,7 +73,7 @@ export function ShareModal({
             {ranked.map((venue) => (
               <li key={venue.address} className="flex justify-between gap-4">
                 <span>
-                  {String(venue.rank).padStart(2, "0")} {venue.dexLabel}
+                  {String(venue.rank).padStart(2, "0")} {venue.shortLabel}
                 </span>
                 <span className="text-acid">{formatShare(venue.isMid)}</span>
               </li>

@@ -19,21 +19,32 @@ export function EventReplay({ events, venues }: { events: MoveEvent[]; venues: V
               </p>
             </div>
             <div>
-              <p className="font-serif text-lg">
-                {venues[event.leaderIndex]?.dexLabel ?? "A pool"} repriced first
-              </p>
+              {event.simultaneous ? (
+                <p className="font-serif text-lg">
+                  Simultaneous: order unresolved at this resolution
+                  <span className="block font-mono text-xs text-muted">
+                    {(event.leaderIndexes ?? []).map((index) => venues[index]?.shortLabel ?? "A pool").join(" · ")} moved in
+                    the same candle
+                  </span>
+                </p>
+              ) : (
+                <p className="font-serif text-lg">
+                  {venues[event.leaderIndex]?.shortLabel ?? "A pool"} repriced first
+                </p>
+              )}
               <ul className="mt-2 flex flex-wrap gap-2">
                 {venues.map((venue, index) => {
                   const lag = event.lagSeconds[index];
                   const missing = lag === null || lag === undefined;
+                  const first = (event.leaderIndexes ?? [event.leaderIndex]).includes(index);
                   return (
                     <li
                       key={venue.address}
                       className={`border px-2 py-1 font-mono text-[11px] ${
-                        index === event.leaderIndex ? "border-acid/70 text-acid" : "border-paper/15 text-muted"
+                        first ? "border-acid/70 text-acid" : "border-paper/15 text-muted"
                       }`}
                     >
-                      {venue.dexLabel} {missing ? "no print" : formatLag(lag)}
+                      {venue.shortLabel} {missing ? "no print" : formatLag(lag)}
                     </li>
                   );
                 })}

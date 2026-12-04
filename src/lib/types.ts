@@ -41,6 +41,8 @@ export type VenueResult = {
   address: string;
   name: string;
   label: string;
+  /** Unique across the venues of one map: the DEX name, plus quote and address when a DEX appears twice. */
+  shortLabel: string;
   liquidityUsd: number;
   volume24hUsd: number;
   activity: number;
@@ -57,7 +59,12 @@ export type VenueResult = {
 export type MoveEvent = {
   ts: number;
   returnBps: number;
+  /** First of `leaderIndexes`. Only a winner when `simultaneous` is false. */
   leaderIndex: number;
+  /** Every venue that moved on the earliest bar. */
+  leaderIndexes: number[];
+  /** Two or more venues moved inside the same bar, so the order is unresolved at this resolution. */
+  simultaneous: boolean;
   leaderLabel: string;
   lagBars: Array<number | null>;
   lagSeconds: Array<number | null>;
@@ -71,6 +78,29 @@ export type MapSeries = {
   spreadsBps: number[][];
 };
 
+export type WindowCoverage = {
+  /** Requested window, unix seconds. `requestedEnd` is the close of the last finished bar. */
+  requestedStart: number;
+  requestedEnd: number;
+  /** Window the model actually used after trimming and overlap, unix seconds (end = close of last bar). */
+  actualStart: number;
+  actualEnd: number;
+  expectedBars: number;
+  bars: number;
+  /** bars / expectedBars. */
+  fraction: number;
+};
+
+export type IdentificationSummary = {
+  identified: boolean;
+  reason: string | null;
+  alphaSingular: number[];
+  omegaConditionInverse: number;
+  trendScale: number;
+  maxRelativeJitter: number;
+  spreadAdf: number[];
+};
+
 export type MapMeta = {
   resolution: Resolution;
   window: WindowId;
@@ -82,15 +112,20 @@ export type MapMeta = {
   refAddress: string;
   boundWidth: number;
   caveat: string;
+  coverage: WindowCoverage;
+  identification: IdentificationSummary;
 };
 
 export type MapResponse = {
   gated: boolean;
-  reason?: "needs_two_pools" | "inactive" | "short_sample" | "unstable";
+  reason?: "needs_two_pools" | "inactive" | "short_sample" | "unstable" | "unidentified";
   message?: string;
   token: TokenSummary;
   pools: PoolSummary[];
   omitted?: OmittedPool[];
+  /** Present on gates that happen after candles were read, so the UI can show what window was analysed. */
+  coverage?: WindowCoverage;
+  identification?: IdentificationSummary;
   venues: VenueResult[];
   status?: "leader" | "contested";
   pairwise?: {

@@ -1,4 +1,4 @@
-import { addDiag, choleskyWithJitter, logDetSpd, ols, type Mat } from "./linalg";
+import { addDiag, choleskyRegularized, logDetSpd, ols, type Mat } from "./linalg";
 
 export type VecmFit = {
   alpha: Mat;
@@ -117,5 +117,5 @@ export function symmetric(a: Mat): Mat {
 }
 
 export function safeCholesky(omega: Mat) {
-  return choleskyWithJitter(symmetric(omega));
+  return choleskyRegularized(symmetric(omega));
 }
