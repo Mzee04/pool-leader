@@ -63,7 +63,7 @@ function verdict(result: Extract<ChallengeResponse, { available: true }>): strin
     ? " The #1 pool changes between resolutions."
     : " The #1 pool is the same at both resolutions.";
   const ranks = result.comparison.rankChanges.length
-    ? ` Rank changes: ${result.comparison.rankChanges.map((item) => `${item.shortLabel} ${item.coarse}→${item.fine}`).join(", ")}.`
+    ? ` Rank at 1m → 1s: ${result.comparison.rankChanges.map((item) => `${item.shortLabel} ${item.coarse}→${item.fine}`).join(", ")}.`
     : "";
   return `${direction}${leader}${ranks}`;
 }
