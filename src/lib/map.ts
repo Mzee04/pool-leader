@@ -103,7 +103,7 @@ export function uniqueLabels(
   const labels = pools.map((pool, index) => {
     const label = base[index]!;
     if ((counts.get(label) ?? 0) < 2) return label;
-    return `${label} ${pool.quoteSymbol || "?"} ·${pool.address.slice(0, 4)}`;
+    return `${label} ${pool.quoteSymbol || "?"} · ${pool.address.slice(0, 4)}`;
   });
   // Address prefixes can still collide; widen until unique.
   const seen = new Map<string, number>();
