@@ -11,6 +11,7 @@ export function Heatmap({
   pairThreshold,
   range,
   draws,
+  barSeconds,
 }: {
   venues: VenueResult[];
   ll: number[][];
@@ -21,6 +22,7 @@ export function Heatmap({
   pairThreshold?: number[][];
   range?: { min: number; max: number };
   draws?: number;
+  barSeconds?: number;
 }) {
   const order = venues
     .map((venue, index) => ({ venue, index }))
@@ -112,8 +114,8 @@ export function Heatmap({
       </table>
       <p className="mt-3 text-sm text-muted">
         Each cell is the row venue against the column venue. The large figure is the lag of their strongest
-        cross-correlation (positive: the row venue moved first). 0s means that peak is inside the same bar, which is
-        common on one-minute candles. The small figures are the signed lead-lag score and ρ, the correlation at that
+        cross-correlation (positive: the row venue moved first). 0s means that peak is inside the same {barSeconds ? `${barSeconds}-second ` : ""}bar, which is
+        common when pools react faster than the bar size. The small figures are the signed lead-lag score and ρ, the correlation at that
         lag.{range
           ? ` A lag is shown only when |ρ| beats what searching every lag finds in unrelated series: the 99th percentile of the best correlation across all lags in ${draws ?? "many"} circularly shifted copies of the same two series, which keeps each series' own autocorrelation (${range.min.toFixed(3)}–${range.max.toFixed(3)} across pairs here). Cells that fail say "weak". A negative ρ that passes says "inverse": the pools moved in opposite directions, which is a bounce, not one following the other.`
           : ""}

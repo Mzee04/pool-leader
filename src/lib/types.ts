@@ -50,6 +50,9 @@ export type VenueResult = {
   isHi: number;
   isMid: number;
   isMidRaw: number;
+  /** Raw (unnormalised) ordering bounds. `isLo`/`isHi` are these divided by the sum of raw midpoints, like `isMid`. */
+  isLoRaw?: number;
+  isHiRaw?: number;
   ggCs: number;
   leadScore: number;
   meanAbsSpreadBps: number;
@@ -146,6 +149,8 @@ export type MapMeta = {
   cacheSeconds?: number;
   /** Fraction of pool-bars with no trade, confirmed zero-volume plus missing (close carried forward). */
   staleShare?: number;
+  /** Sum of every pool's raw bound midpoint: the divisor that puts shares and bounds on a 100% scale. */
+  boundScale?: number;
   /** Fraction of pool-bars that traded. */
   tradedShare?: number;
   /** Fraction of pool-bars with a candle record whose volume is zero. */

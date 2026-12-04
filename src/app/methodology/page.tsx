@@ -61,8 +61,11 @@ export default function MethodologyPage() {
           of Ω. That fraction depends on the ordering of venues. We evaluate every ordering when there are six or fewer
           pools (6! = 720) and report the minimum, the maximum, and the midpoint. These are ordering bounds, not
           confidence intervals: they say how much the answer depends on the arbitrary ordering, not how much it would move
-          in another sample. Midpoints are renormalised so the
-          scoreboard sums to 100%. A venue is the <em>Leader</em> when its lower bound sits strictly above the
+          in another sample. Each midpoint is the middle of its raw
+          bounds, and the raw midpoints do not sum to exactly 1. So the midpoints, the lower bounds and the upper bounds
+          are all divided by the same factor (the sum of the raw midpoints, shown on the scoreboard) so the scoreboard
+          sums to 100% and every headline share sits inside its own bounds. The shared divisor leaves ranks and the
+          Leader/Contested call unchanged; the raw bounds are in the JSON and CSV exports. A venue is the <em>Leader</em> when its lower bound sits strictly above the
           every other venue’s upper bound. Otherwise the race is <em>Contested</em>.
         </p>
         <p>

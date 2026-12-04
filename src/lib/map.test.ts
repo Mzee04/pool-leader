@@ -135,6 +135,27 @@ describe("analysis window", () => {
   });
 });
 
+describe("headline share and ordering bounds share one scale", () => {
+  it("keeps every venue's share inside its own bounds and the shares summing to 100%", async () => {
+    const price = market(60, 5);
+    const pools: FakePool[] = [
+      { address: address("Ha"), dex: "orca", price: price(0) },
+      { address: address("Hb"), dex: "raydium", price: price(1) },
+      { address: address("Hc"), dex: "meteora", price: price(2) },
+    ];
+    const feed = fakeFeed({ mint: JUP, pools, nowSec: () => NOW, honourLimit: true });
+    const map = await buildMap(JUP, "1h", client(feed.fetchImpl));
+    expect(map.gated).toBeFalsy();
+    for (const venue of map.venues) {
+      expect(venue.isLo).toBeLessThanOrEqual(venue.isMid + 1e-12);
+      expect(venue.isMid).toBeLessThanOrEqual(venue.isHi + 1e-12);
+      expect(venue.isLoRaw).toBeDefined();
+      expect(venue.isLo).toBeCloseTo((venue.isLoRaw ?? 0) / (map.meta?.boundScale ?? 1), 10);
+    }
+    expect(map.venues.reduce((sum, venue) => sum + venue.isMid, 0)).toBeCloseTo(1, 8);
+  });
+});
+
 describe("identification gate", () => {
   it("never names a leader when prices are flat", async () => {
     const pools: FakePool[] = [

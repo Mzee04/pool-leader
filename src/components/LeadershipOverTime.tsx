@@ -5,7 +5,7 @@ import type { SubsampleStability, VenueResult } from "@/lib/types";
 
 const W = 420;
 const H = 170;
-const PAD = { l: 38, r: 10, t: 12, b: 26 };
+const PAD = { l: 38, r: 18, t: 12, b: 26 };
 
 /** Information-share midpoints in each sub-window. Descriptive variability, not confidence intervals. */
 export function LeadershipOverTime({ stability, venues }: { stability: SubsampleStability; venues: VenueResult[] }) {
@@ -35,7 +35,7 @@ export function LeadershipOverTime({ stability, venues }: { stability: Subsample
           </g>
         ))}
         {labels.map((label, block) => (
-          <text key={label} x={x(block)} y={H - 8} textAnchor="middle" fill="#a39e90" fontSize="10" fontFamily="ui-monospace, monospace">
+          <text key={label} x={x(block)} y={H - 8} textAnchor={block === blocks - 1 && blocks > 1 ? "end" : block === 0 ? "start" : "middle"} fill="#a39e90" fontSize="10" fontFamily="ui-monospace, monospace">
             {label}
           </text>
         ))}

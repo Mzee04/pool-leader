@@ -57,7 +57,24 @@ export function formatCoverage(coverage: {
   fraction: number;
 }): string {
   const pct = `${(coverage.fraction * 100).toFixed(coverage.fraction >= 0.995 ? 0 : 1)}%`;
+  if (coverage.bars <= 0 || coverage.actualEnd <= coverage.actualStart) {
+    return `No usable candles came back for this window (0 of ${coverage.expectedBars.toLocaleString()} expected bars)`;
+  }
   return `Analysed ${formatTs(coverage.actualStart)} → ${formatTs(coverage.actualEnd)} · ${coverage.bars.toLocaleString()}/${coverage.expectedBars.toLocaleString()} bars (${pct})`;
+}
+
+/** "12-04 20:52:10 WAT" (UTC+1, West Africa Time) for a unix-seconds timestamp. */
+export function formatTsWat(ts: number): string {
+  const date = new Date((ts + 3600) * 1000);
+  if (Number.isNaN(date.getTime())) return "—";
+  return `${date.toISOString().slice(5, 10)} ${date.toISOString().slice(11, 19)} WAT`;
+}
+
+/** Collapses identical labels, marking repeats: ["A", "B", "A"] -> ["A (×2)", "B"]. Keeps first-seen order. */
+export function dedupeLabels(labels: string[]): string[] {
+  const counts = new Map<string, number>();
+  for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1);
+  return [...counts.entries()].map(([label, count]) => (count > 1 ? `${label} (×${count})` : label));
 }
 
 /** "42s ago", "7m ago", "3h ago" for an elapsed number of milliseconds. */
