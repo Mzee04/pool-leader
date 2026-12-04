@@ -231,7 +231,7 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
 
         {phase === "ready" && map?.gated ? (
           <div className="border border-amber/40 bg-panel p-5">
-            <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-amber">Needs two liquid pools</p>
+            <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-amber">{gatedKicker(map.reason)}</p>
             <p className="mt-2 max-w-2xl font-serif text-3xl leading-tight">{map.message}</p>
             {map.pools.length ? (
               <ul className="mt-4 space-y-1 font-mono text-sm text-muted">
@@ -266,6 +266,13 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
                 Mean bound width {(map.meta.boundWidth * 100).toFixed(1)} pp. Reference pool {map.meta.refAddress.slice(0, 4)}.
                 Data by CoinGecko API.
               </p>
+              {map.omitted?.length ? (
+                <p className="mt-3 max-w-3xl text-sm leading-relaxed text-muted">
+                  Listed but not in this race:{" "}
+                  {map.omitted.map((pool) => `${pool.dexLabel} · ${pool.name}`).join("; ")}.{" "}
+                  {omittedReason(map.omitted)}
+                </p>
+              ) : null}
             </section>
 
             <section>
@@ -299,6 +306,27 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
       ) : null}
     </div>
   );
+}
+
+function gatedKicker(reason: MapResponse["reason"]): string {
+  if (reason === "inactive") return "Too little overlapping activity";
+  if (reason === "short_sample") return "Sample is too short";
+  if (reason === "unstable") return "Shares were not stable";
+  return "Needs two liquid pools";
+}
+
+function omittedReason(omitted: NonNullable<MapResponse["omitted"]>): string {
+  const reasons = new Set(omitted.map((pool) => pool.reason));
+  if (reasons.size === 1 && reasons.has("sparse_activity")) {
+    return "They traded on too few bars in this window, so a lead-lag estimate would be mostly forward-filled prices.";
+  }
+  if (reasons.size === 1 && reasons.has("no_candles")) {
+    return "The feed returned no usable candles for them in this window.";
+  }
+  if (reasons.size === 1 && reasons.has("missing_open")) {
+    return "Their first overlapping bar was empty, so the panel could not open a clean series.";
+  }
+  return "They had no usable open, too little traded volume, or no candles in this window.";
 }
 
 function SectionKicker({ kicker, title, aside }: { kicker: string; title: string; aside: string }) {

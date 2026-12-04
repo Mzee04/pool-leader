@@ -4,11 +4,10 @@ import { z } from "zod";
 import { getClient } from "@/lib/cg";
 import { errorResponse } from "@/lib/http";
 import { listPools } from "@/lib/map";
-import { cacheControlFor } from "@/lib/sampling";
+import { cacheHeadersFor } from "@/lib/sampling";
 import { CURATED_TOKENS, isSolanaMint } from "@/lib/tokens";
 
 export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const Query = z.object({
@@ -30,7 +29,7 @@ export async function GET(request: Request) {
       const resolution = await client.resolve();
       return NextResponse.json(
         { tokens: CURATED_TOKENS, resolution },
-        { headers: { "Cache-Control": cacheControlFor(resolution.source) } },
+        { headers: cacheHeadersFor(resolution.source) },
       );
     }
     if (!isSolanaMint(query.mint)) {
@@ -45,7 +44,7 @@ export async function GET(request: Request) {
         message: listed.message,
         resolution: listed.resolution,
       },
-      { headers: { "Cache-Control": cacheControlFor(listed.resolution.source) } },
+      { headers: cacheHeadersFor(listed.resolution.source) },
     );
   } catch (error) {
     return errorResponse(error);
