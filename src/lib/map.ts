@@ -1,6 +1,7 @@
 import "server-only";
 
 import { CgHttpError, DeadlineError, FeedChangedError, getClient, type Candle, type CoinGeckoClient } from "./cg";
+import { corrThreshold, modelChecks, staleShare, subsampleStability, weakPairs } from "./diagnostics";
 import { discover, minObsFor, type Identification } from "./econometrics";
 import { whoMovedFirst } from "./events";
 import { describeQuote, selectPools, type RawPool } from "./filters";
@@ -108,6 +109,11 @@ export function uniqueLabels(pools: Array<{ dex: string; address: string; quoteS
 }
 
 const mapCache = new TtlCache<MapResponse>(24);
+
+/** Server-side reuse of one finished analysis. Keeps repeat visits and refreshes off the CoinGecko quota. */
+export function mapTtlMs(source: Resolution["source"]): number {
+  return source === "coingecko" ? 30_000 : 60_000;
+}
 const mapInflight = new Map<string, Promise<MapResponse>>();
 
 function toSummary(pool: RawPool): PoolSummary {
@@ -183,8 +189,7 @@ export async function buildMap(
 
   const task = withDeadline(computeMap(mint, windowId, client), MAP_DEADLINE_MS)
     .then((value) => {
-      const ttl = sampling.source === "coingecko" ? 15_000 : 60_000;
-      mapCache.set(key, value, Date.now() + ttl);
+      mapCache.set(key, value, Date.now() + mapTtlMs(value.meta?.resolution.source ?? sampling.source));
       return value;
     })
     .finally(() => {
@@ -269,6 +274,7 @@ async function computeMap(
     .sort((a, b) => b.liquidity - a.liquidity);
   const logP = panel.logP.map((row) => order.map((item) => row[item.column]!));
   const activity = order.map((item) => panel.activity[item.column]!);
+  const traded = panel.traded.map((row) => order.map((item) => row[item.column] ?? false));
   const orderedPools = order.map((item) => selected.pools[item.poolIndex]!);
 
   if (logP.length < Math.max(MIN_OBS, minObsFor(orderedPools.length))) {
@@ -324,6 +330,7 @@ async function computeMap(
     leadScore: discovery.score[index] ?? 0,
     meanAbsSpreadBps: meanAbs[index] ?? 0,
     rank: rankOf[index] ?? index + 1,
+    quoteSymbol: describeQuote(pool),
   }));
 
   const status = discoveryStatus(
@@ -335,7 +342,7 @@ async function computeMap(
   const labels = venues.map((venue) => venue.shortLabel);
   const lagSeconds = discovery.bestLag.map((row) => row.map((lag) => lag * used.barSeconds));
 
-  const replay = whoMovedFirst(logP, 6, used.barSeconds <= 1 ? 8 : 4);
+  const replay = whoMovedFirst(logP, 6, used.barSeconds <= 1 ? 8 : 4, traded);
   const events = replay.map((event) => ({
     ts: panel.ts[event.returnIndex + 1] ?? panel.ts[panel.ts.length - 1]!,
     returnBps: event.returnBps,
@@ -347,6 +354,11 @@ async function computeMap(
       : venues[event.leader]?.label ?? "Unknown",
     lagBars: event.lagBars,
     lagSeconds: event.lagBars.map((lag) => (lag === null ? null : lag * used.barSeconds)),
+    thresholdBps: event.thresholdBps,
+    direction: event.direction,
+    windowTs: panel.ts.slice(event.fromPrice, event.toPrice + 1),
+    path: event.path,
+    states: event.states,
   }));
 
   const displayIndex = downsample(logP.length, 720);
@@ -364,6 +376,18 @@ async function computeMap(
       ? "One-minute bars mix several venues inside the same candle, so the ordering bounds tend to stay wide. Our working hypothesis is that 1-second candles (CoinGecko Analyst key) narrow them; that is not guaranteed for every token or window."
       : "Sub-minute candles usually reduce contemporaneous correlation, which can narrow the ordering bounds. Whether they actually narrowed here is shown by the bound width below.";
 
+  const threshold = corrThreshold(discovery.sampleSize);
+  const stability = subsampleStability(logP, used.barSeconds, 3);
+  const checks = modelChecks({
+    identification,
+    ggReliable: discovery.ggReliable,
+    weakErrorCorrection: discovery.weakErrorCorrection,
+    nObs: logP.length,
+    lags: discovery.lags,
+    nPools: n,
+    stability,
+  });
+
   return {
     gated: false,
     token,
@@ -371,11 +395,24 @@ async function computeMap(
     omitted,
     venues,
     status,
-    pairwise: { labels, ll: discovery.ll, lagBars: discovery.bestLag, lagSeconds },
+    pairwise: {
+      labels,
+      ll: discovery.ll,
+      lagBars: discovery.bestLag,
+      lagSeconds,
+      peakCorr: discovery.peakCorr,
+      weak: weakPairs(discovery.peakCorr, threshold),
+    },
     series,
     events,
     meta: {
       resolution: used,
+      generatedAt: client.clock(),
+      cacheSeconds: mapTtlMs(used.source) / 1000,
+      staleShare: staleShare(traded),
+      corrThreshold: threshold,
+      stability,
+      checks,
       window: windowId,
       nObs: logP.length,
       lags: discovery.lags,

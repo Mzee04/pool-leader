@@ -82,7 +82,17 @@ The econometrics are a TypeScript port of `proto/leadlag.py`. `npm test` checks 
 - `GET /api/tokens?mint=<mint>` — custom Solana mint lookup.
 - `GET /api/pools?token=<mint>` — filtered pools, or a clean “needs two pools” gate.
 - `GET /api/map?token=<mint>&window=1h|6h|24h&res=auto` — shares, heatmap, tape, and event replay.
+- `GET /api/challenge?token=<mint>` — Resolution Challenge: 1 s vs 15 s vs 60 s on the last hour, same pools and candles (Analyst key only).
 - `GET /api/og?token=<mint>&window=6h` — share card (Open Graph image).
+
+## On the page
+
+- **Plain-English summary.** Generated from the analysis numbers: liquidity rank versus information-share rank, the leader's midpoint and ordering bounds, the reference pool, and how many model checks passed. A contested race is never described as a winner.
+- **Resolution Challenge** (Analyst key only). The last finished hour of 1-second candles for the same pools, re-bucketed into 15 s and 60 s bars from the same candles and re-fitted. Shares, bounds, status, ranks and the change in mean bound width are shown side by side, including when finer bars do not help.
+- **Interactive replay.** Click an event, play or step through the repricing bar by bar, and jump to it on the price chart. Pools that traded without crossing the 40% threshold are labelled separately from pools that did not trade.
+- **Diagnostics.** ADF, identification, conditioning, error-correction and Gonzalo–Granger checks; sub-window re-estimates as a rough read on sampling variability (not a confidence interval); grid coverage versus traded-bar coverage; stale-price share; quote-currency caveats. Heatmap lags are hidden when |ρ| is below max(0.05, 2/√N).
+- **Exports and freshness.** CSV and JSON downloads with parameters, a Refresh button, the last-analysis time, and a stale label.
+- **Quota protection.** Analyses are cached (30 s on the Analyst feed, 10 min for challenges) and at the CDN, and each client is rate limited (30 maps per minute, 4 uncached challenges per 10 minutes, per instance).
 
 ## Screenshots
 

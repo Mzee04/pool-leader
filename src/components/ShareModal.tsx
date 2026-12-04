@@ -2,8 +2,8 @@
 
 import { useEffect, useId, useState } from "react";
 
-import { formatShare } from "@/lib/format";
-import type { VenueResult } from "@/lib/types";
+import { formatShare, formatTs } from "@/lib/format";
+import type { MapMeta, VenueResult } from "@/lib/types";
 
 export function ShareModal({
   open,
@@ -13,6 +13,7 @@ export function ShareModal({
   symbol,
   venues,
   status,
+  meta,
 }: {
   open: boolean;
   onClose: () => void;
@@ -21,6 +22,7 @@ export function ShareModal({
   symbol: string;
   venues: VenueResult[];
   status?: "leader" | "contested";
+  meta?: MapMeta;
 }) {
   const titleId = useId();
   const [copied, setCopied] = useState(false);
@@ -64,7 +66,7 @@ export function ShareModal({
         <p className="mt-2 text-sm text-muted">
           {status === "leader"
             ? "The top venue’s information-share bounds clear the field."
-            : "The top two venues still overlap. The race is contested."}
+            : "The top venue’s bounds still overlap a rival. The race is contested."}
         </p>
         <div className="mt-4 border border-paper/10 bg-panel p-4">
           <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-acid">Pool Leader</p>
@@ -79,7 +81,13 @@ export function ShareModal({
               </li>
             ))}
           </ul>
-          <p className="mt-4 text-xs text-muted">Data by CoinGecko API</p>
+          {meta ? (
+            <p className="mt-4 font-mono text-[11px] text-muted">
+              {meta.window.toUpperCase()} · {meta.resolution.label} · {meta.nObs.toLocaleString("en-US")} bars · VECM lag {meta.lags} ·{" "}
+              {meta.nPerms} orderings · {formatTs(meta.coverage.actualStart)} → {formatTs(meta.coverage.actualEnd)}
+            </p>
+          ) : null}
+          <p className="mt-2 text-xs text-muted">Data by CoinGecko API</p>
         </div>
         {/* The image hits /api/og, which recomputes from the cached map. */}
         <img src={imageUrl} alt={`${symbol} price-discovery card`} className="mt-4 w-full border border-paper/10" />

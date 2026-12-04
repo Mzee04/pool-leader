@@ -13,6 +13,8 @@ export type BuiltPanel = {
   logP: number[][];
   keep: number[];
   activity: number[];
+  /** T × n, true where the pool printed volume on that bar (false = forward-filled, stale close). */
+  traded: boolean[][];
   dropped: DroppedColumn[];
 };
 
@@ -28,6 +30,7 @@ const EMPTY = (series: unknown[]): BuiltPanel => ({
   logP: [],
   keep: [],
   activity: [],
+  traded: [],
   dropped: series.map((_, index) => ({ index, reason: "no_candles" as const })),
 });
 
@@ -118,6 +121,7 @@ export function buildPanel(
     for (let t = start; t <= end; t += barSeconds) ts.push(t);
 
     const columns: number[][] = [];
+    const tradedColumns: boolean[][] = [];
     const activity: number[] = [];
     const keep: number[] = [];
     const round: DroppedColumn[] = [];
@@ -157,6 +161,7 @@ export function buildPanel(
         continue;
       }
       columns.push(closes.map((close) => Math.log(close)));
+      tradedColumns.push(volumes.map((volume) => volume > 0));
       activity.push(active);
       keep.push(index);
     }
@@ -169,6 +174,7 @@ export function buildPanel(
     }
 
     const logP = ts.map((_, t) => columns.map((column) => column[t]!));
-    return { ts, logP, keep, activity, dropped: dropped.sort((a, b) => a.index - b.index) };
+    const traded = ts.map((_, t) => tradedColumns.map((column) => column[t]!));
+    return { ts, logP, keep, activity, traded, dropped: dropped.sort((a, b) => a.index - b.index) };
   }
 }

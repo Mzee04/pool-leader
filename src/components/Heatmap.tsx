@@ -5,10 +5,16 @@ export function Heatmap({
   venues,
   ll,
   lagSeconds,
+  peakCorr,
+  weak,
+  threshold,
 }: {
   venues: VenueResult[];
   ll: number[][];
   lagSeconds: number[][];
+  peakCorr?: number[][];
+  weak?: boolean[][];
+  threshold?: number;
 }) {
   const order = venues
     .map((venue, index) => ({ venue, index }))
@@ -49,23 +55,36 @@ export function Heatmap({
                 const same = row === col;
                 const lag = lagSeconds[row]?.[col] ?? 0;
                 const score = ll[row]?.[col] ?? 0;
+                const corr = peakCorr?.[row]?.[col];
+                const isWeak = Boolean(weak?.[row]?.[col]);
+                const corrText = corr === undefined ? "" : `, peak correlation ${corr.toFixed(2)}`;
                 return (
                   <td key={other.address} className="p-1">
                     <div
                       className="flex min-h-14 flex-col items-center justify-center px-1 py-2 font-mono text-xs"
-                      style={{ background: same ? "transparent" : color(score) }}
+                      style={{ background: same ? "transparent" : isWeak ? "rgba(231,225,209,0.03)" : color(score) }}
                       title={
                         same
                           ? venue.shortLabel
-                          : `${venue.shortLabel} vs ${other.shortLabel}: lag ${formatLag(lag)}, score ${formatSigned(score, 3)}`
+                          : isWeak
+                            ? `${venue.shortLabel} vs ${other.shortLabel}: correlation too weak to report a lag${corrText} (threshold ${threshold?.toFixed(2) ?? "—"}), score ${formatSigned(score, 3)}`
+                            : `${venue.shortLabel} vs ${other.shortLabel}: lag ${formatLag(lag)}${corrText}, score ${formatSigned(score, 3)}`
                       }
                     >
                       {same ? (
                         <span className="text-muted">·</span>
+                      ) : isWeak ? (
+                        <>
+                          <span className="text-sm text-muted">weak</span>
+                          <span className="text-[10px] text-muted">ρ {corr?.toFixed(2) ?? "—"}</span>
+                        </>
                       ) : (
                         <>
                           <span className="text-sm text-paper">{formatLag(lag)}</span>
-                          <span className="text-[10px] text-paper/70">{formatSigned(score, 2)}</span>
+                          <span className="text-[10px] text-paper/70">
+                            {formatSigned(score, 2)}
+                            {corr !== undefined ? ` · ρ ${corr.toFixed(2)}` : ""}
+                          </span>
                         </>
                       )}
                     </div>
@@ -79,7 +98,10 @@ export function Heatmap({
       <p className="mt-3 text-sm text-muted">
         Each cell is the row venue against the column venue. The large figure is the lag of their strongest
         cross-correlation (positive: the row venue moved first). 0s means that peak is inside the same bar, which is
-        common on one-minute candles. The small figure is the signed lead-lag score.
+        common on one-minute candles. The small figures are the signed lead-lag score and ρ, the correlation at that
+        lag.{threshold !== undefined
+          ? ` Lags are hidden as "weak" when |ρ| is below ${threshold.toFixed(2)} (the larger of 0.05 and the 2/√N white-noise band).`
+          : ""}
       </p>
     </div>
   );

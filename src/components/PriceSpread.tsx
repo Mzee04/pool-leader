@@ -42,9 +42,36 @@ function extent(rows: number[][]): [number, number] {
   return [min - pad, max + pad];
 }
 
-export function PriceSpread({ series, venues }: { series: MapSeries; venues: VenueResult[] }) {
+/** Index of the display point closest to `ts`, or null when outside the series. */
+export function nearestIndex(ts: number[], target: number): number | null {
+  if (!ts.length || !Number.isFinite(target)) return null;
+  let best = 0;
+  for (let i = 1; i < ts.length; i++) {
+    if (Math.abs(ts[i]! - target) < Math.abs(ts[best]! - target)) best = i;
+  }
+  return best;
+}
+
+export function PriceSpread({
+  series,
+  venues,
+  eventTs = [],
+  markerTs = null,
+}: {
+  series: MapSeries;
+  venues: VenueResult[];
+  eventTs?: number[];
+  markerTs?: number | null;
+}) {
   const [hover, setHover] = useState<number | null>(null);
   const count = series.ts.length;
+  const xOf = (index: number) => PAD.l + (count <= 1 ? 0 : index / (count - 1)) * (WIDTH - PAD.l - PAD.r);
+  const eventXs = eventTs.flatMap((ts) => {
+    const index = nearestIndex(series.ts, ts);
+    return index === null ? [] : [xOf(index)];
+  });
+  const markerIndex = markerTs === null ? null : nearestIndex(series.ts, markerTs);
+  const markerX = markerIndex === null ? null : xOf(markerIndex);
   const rebased = series.prices.map((row) => {
     const base = row[0] || 1;
     return row.map((value) => (value / base - 1) * 100);
@@ -100,6 +127,8 @@ export function PriceSpread({ series, venues }: { series: MapSeries; venues: Ven
         hoverX={hoverX}
         onMove={hoverAt}
         onLeave={() => setHover(null)}
+        eventXs={eventXs}
+        markerX={markerX}
         formatTick={(value) => `${value.toFixed(2)}%`}
       />
       <ChartFrame
@@ -112,6 +141,8 @@ export function PriceSpread({ series, venues }: { series: MapSeries; venues: Ven
         hoverX={hoverX}
         onMove={hoverAt}
         onLeave={() => setHover(null)}
+        eventXs={eventXs}
+        markerX={markerX}
         formatTick={(value) => value.toFixed(1)}
         zero
       />
@@ -146,6 +177,8 @@ function ChartFrame({
   onLeave,
   formatTick,
   zero = false,
+  eventXs = [],
+  markerX = null,
 }: {
   label: string;
   values: number[][];
@@ -158,6 +191,8 @@ function ChartFrame({
   onLeave: () => void;
   formatTick: (value: number) => string;
   zero?: boolean;
+  eventXs?: number[];
+  markerX?: number | null;
 }) {
   const count = values[0]?.length ?? 0;
   const zeroY = zero ? scale([0], 0, min, max, 1)[1] : null;
@@ -194,6 +229,12 @@ function ChartFrame({
             vectorEffect="non-scaling-stroke"
           />
         ))}
+        {eventXs.map((x, index) => (
+          <line key={index} x1={x} x2={x} y1={HEIGHT - PAD.b} y2={HEIGHT - PAD.b + 6} stroke="#e2a35a" strokeWidth="1.5" />
+        ))}
+        {markerX !== null ? (
+          <line x1={markerX} x2={markerX} y1={PAD.t} y2={HEIGHT - PAD.b} stroke="#d6ff4a" strokeDasharray="4 3" strokeWidth="1.2" />
+        ) : null}
         {hoverX !== null && hover !== null && count > 0 ? (
           <line x1={hoverX} x2={hoverX} y1={PAD.t} y2={HEIGHT - PAD.b} stroke="rgba(231,225,209,0.55)" />
         ) : null}

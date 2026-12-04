@@ -31,6 +31,10 @@ export async function GET(request: Request) {
   const venues = (map?.venues ?? []).slice().sort((a, b) => a.rank - b.rank).slice(0, 4);
   const status = map?.status;
   const resolution = map?.meta?.resolution.label ?? "CoinGecko";
+  const meta = map?.meta;
+  const params = meta
+    ? `${meta.window.toUpperCase()} · ${meta.nObs.toLocaleString("en-US")} bars · ${meta.nPerms} orderings · to ${new Date(meta.coverage.actualEnd * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`
+    : "";
 
   return new ImageResponse(
     (
@@ -76,7 +80,7 @@ export async function GET(request: Request) {
           ) : null}
         </div>
         <div style={{ display: "flex", marginTop: "auto", fontSize: 22, color: "#a39e90" }}>
-          Data by CoinGecko API · Solana on-chain pools
+          {params ? `${params} · ` : ""}Data by CoinGecko API
         </div>
       </div>
     ),
