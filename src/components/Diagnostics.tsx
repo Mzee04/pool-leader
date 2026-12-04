@@ -1,3 +1,4 @@
+import { LeadershipOverTime } from "@/components/LeadershipOverTime";
 import { formatShare } from "@/lib/format";
 import type { MapResponse } from "@/lib/types";
 
@@ -56,7 +57,10 @@ export function Diagnostics({ map }: { map: MapResponse }) {
                 ))}
               </tbody>
             </table>
-            <p className="mt-2 text-xs leading-relaxed text-muted">
+            <div className="mt-5">
+              <LeadershipOverTime stability={stability} venues={venues} />
+            </div>
+            <p className="mt-4 text-xs leading-relaxed text-muted">
               The {meta.nObs.toLocaleString("en-US")} bars were cut into {stability.blocks} contiguous windows of{" "}
               {stability.barsPerBlock.toLocaleString("en-US")} bars and re-estimated; {stability.identified} of {stability.blocks} were
               identified. Wide dispersion means the share moved through the window. This is a rough read on sampling
@@ -81,8 +85,11 @@ export function Diagnostics({ map }: { map: MapResponse }) {
           </li>
           <li>
             <span className="text-paper">Stale prices:</span>{" "}
-            {meta.staleShare !== undefined ? `${formatShare(meta.staleShare)} of pool-bars had no trade` : "Bars without a trade"}; their
-            last close was carried forward. A carried price cannot lead, so quiet pools are mechanically pushed toward lagging.
+            {meta.staleShare !== undefined ? `${formatShare(meta.staleShare)} of pool-bars carry the last close forward` : "Some bars carry the last close forward"}
+            {meta.zeroVolumeShare !== undefined && meta.missingShare !== undefined
+              ? `: ${formatShare(meta.zeroVolumeShare)} are confirmed zero-volume candles and ${formatShare(meta.missingShare)} have no candle record at all (possibly delayed indexing or an upstream gap, so not proof of no trade)`
+              : ""}
+            . A carried price cannot lead, so quiet pools are mechanically pushed toward lagging.
           </li>
           <li>
             <span className="text-paper">Quote currency:</span> pools quote in {quotes.length ? quotes.join(", ") : "USD or SOL"}; CoinGecko
@@ -94,6 +101,9 @@ export function Diagnostics({ map }: { map: MapResponse }) {
           <li>
             <span className="text-paper">Ordering bounds vs confidence intervals:</span> bounds come from re-ordering the Cholesky
             factor ({meta.nPerms} orderings) on one fitted model. Sampling uncertainty is the sub-window read above.
+            {meta.lagSelection
+              ? ` The VECM lag (${meta.lags}) was chosen by AIC with ${meta.lagSelection.candidates.length} candidates fitted on the same ${meta.lagSelection.commonRows.toLocaleString("en-US")} rows.`
+              : ""}
           </li>
         </ul>
       </div>

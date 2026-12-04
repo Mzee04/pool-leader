@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
-import { formatShare, formatTs } from "@/lib/format";
+import { formatAgo, formatShare, formatTs } from "@/lib/format";
 import type { ChallengeLevel, ChallengeResponse } from "@/lib/challenge-types";
 
 function LevelColumn({ level, highlight }: { level: ChallengeLevel; highlight: boolean }) {
@@ -67,25 +67,73 @@ function verdict(result: Extract<ChallengeResponse, { available: true }>): strin
   return `${direction}${leader}${ranks}`;
 }
 
-export function ResolutionChallenge({ mint, symbol, analyst }: { mint: string; symbol: string; analyst: boolean }) {
-  const [state, setState] = useState<{ phase: "idle" | "loading" | "done" | "error"; result?: ChallengeResponse; error?: string; mint?: string }>({
-    phase: "idle",
-  });
-  const current = state.mint === mint ? state : { phase: "idle" as const };
+type Available = Extract<ChallengeResponse, { available: true }>;
+type Saved = { capturedAt: number; challenge: Available };
+type Phase = "idle" | "loading" | "done" | "error";
 
-  const run = async () => {
-    setState({ phase: "loading", mint });
+/** Data window, how old its end is, and when the run was computed. Age ticks while the page is open. */
+function Freshness({ result, now, saved }: { result: Available; now: number; saved?: number }) {
+  const dataAge = now - result.endTs * 1000;
+  return (
+    <p className="mt-3 font-mono text-[11px] text-muted">
+      Data window {formatTs(result.startTs)} → {formatTs(result.endTs)} · ends {formatAgo(dataAge)}
+      {saved === undefined ? ` · computed ${formatAgo(now - result.generatedAt)}` : ` · snapshot captured ${formatTs(Math.floor(saved / 1000))}`}
+      {saved === undefined && dataAge > 90 * 60_000 ? <span className="ml-2 text-amber">Older than 90 minutes: rerun for the latest hour</span> : null}
+    </p>
+  );
+}
+
+export function ResolutionChallenge({
+  mint,
+  symbol,
+  analyst,
+  snapshot,
+  snapshotOnly = false,
+}: {
+  mint: string;
+  symbol: string;
+  analyst: boolean;
+  /** A saved real run, shown (labelled) when the live run is unavailable. */
+  snapshot?: Saved | null;
+  /** Show only the saved run: the page itself is showing the demo snapshot. */
+  snapshotOnly?: boolean;
+}) {
+  const [state, setState] = useState<{ phase: Phase; result?: ChallengeResponse; error?: string; mint?: string }>({ phase: "idle" });
+  const [now, setNow] = useState(() => Date.now());
+  const [useSaved, setUseSaved] = useState(false);
+  const current = state.mint === mint ? state : { phase: "idle" as Phase };
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+  useEffect(() => setUseSaved(false), [mint]);
+
+  const run = async (fresh: boolean) => {
+    setUseSaved(false);
+    setState((previous) => ({ phase: "loading", mint, result: previous.mint === mint ? previous.result : undefined }));
     try {
-      const response = await fetch(`/api/challenge?token=${mint}`);
+      const response = await fetch(`/api/challenge?token=${mint}${fresh ? `&fresh=1&r=${Date.now()}` : ""}`, { cache: fresh ? "no-store" : "default" });
       const body = (await response.json()) as ChallengeResponse & { error?: string };
       if (!response.ok) throw new Error(body.error || "The challenge did not come back.");
+      setNow(Date.now());
       setState({ phase: "done", result: body, mint });
     } catch (reason) {
-      setState({ phase: "error", error: reason instanceof Error ? reason.message : "The challenge did not come back.", mint });
+      setState((previous) => ({
+        phase: "error",
+        error: reason instanceof Error ? reason.message : "The challenge did not come back.",
+        mint,
+        result: previous.mint === mint ? previous.result : undefined,
+      }));
     }
   };
 
-  const result = current.phase === "done" ? current.result : undefined;
+  const live = current.phase === "done" ? current.result : undefined;
+  const liveOk = live && live.available ? live : undefined;
+  const failure = current.phase === "error" ? current.error : live && !live.available ? live.message : undefined;
+  const showSaved = Boolean(snapshot) && (snapshotOnly || useSaved || (Boolean(failure) && !liveOk && current.phase !== "loading"));
+  const result: Available | undefined = showSaved ? snapshot?.challenge : liveOk;
+  const busy = current.phase === "loading";
 
   return (
     <div>
@@ -94,25 +142,57 @@ export function ResolutionChallenge({ mint, symbol, analyst }: { mint: string; s
         15-second and 60-second bars and the model is re-fitted at each size, so the only thing that changes is the
         sampling resolution. Whatever the data says is shown, including when finer bars do not help.
       </p>
-      {current.phase === "idle" || current.phase === "error" ? (
-        <div className="mt-4">
+      {showSaved && snapshot ? (
+        <p className="mt-4 border border-amber/40 bg-panel p-3 text-sm text-amber">
+          Saved demo run, not live: {snapshot.challenge.token.symbol} over {formatTs(snapshot.challenge.startTs)} → {formatTs(snapshot.challenge.endTs)}, captured{" "}
+          {formatTs(Math.floor(snapshot.capturedAt / 1000))} ({formatAgo(now - snapshot.capturedAt)}).
+        </p>
+      ) : null}
+      {!snapshotOnly ? (
+        <div className="mt-4 flex flex-wrap items-center gap-3">
           <button
             type="button"
-            disabled={!analyst}
-            onClick={run}
+            disabled={!analyst || busy}
+            onClick={() => void run(Boolean(liveOk) || current.phase === "error")}
             className="bg-acid px-4 py-2 font-mono text-xs uppercase tracking-[0.14em] text-ink disabled:cursor-not-allowed disabled:bg-paper/20 disabled:text-muted"
           >
-            Run the challenge for {symbol} (last hour)
+            {busy ? "Running…" : liveOk ? `Rerun for the latest hour` : current.phase === "error" ? "Retry the challenge" : `Run the challenge for ${symbol} (last hour)`}
           </button>
-          <p className="mt-2 font-mono text-[11px] text-muted">
-            {analyst
-              ? "Reads about four Analyst pages per pool. Results are cached for ten minutes."
-              : "Needs the CoinGecko Analyst feed for 1-second candles, which is not active right now."}
-          </p>
-          {current.phase === "error" ? <p className="mt-2 text-sm text-rose">{current.error}</p> : null}
+          {snapshot && !showSaved ? (
+            <button
+              type="button"
+              onClick={() => setUseSaved(true)}
+              className="border border-paper/20 px-3 py-2 font-mono text-[11px] uppercase tracking-[0.14em] text-muted hover:border-acid hover:text-paper"
+            >
+              Show saved demo run
+            </button>
+          ) : null}
+          {showSaved ? (
+            <button
+              type="button"
+              disabled={!analyst || busy}
+              onClick={() => void run(false)}
+              className="border border-paper/20 px-3 py-2 font-mono text-[11px] uppercase tracking-[0.14em] text-muted hover:border-acid hover:text-paper disabled:opacity-40"
+            >
+              Run live instead
+            </button>
+          ) : null}
         </div>
       ) : null}
-      {current.phase === "loading" ? (
+      {!snapshotOnly ? (
+        <p className="mt-2 font-mono text-[11px] text-muted">
+          {analyst
+            ? "Reads about four Analyst pages per pool. Results are cached for ten minutes; a rerun refetches the latest hour unless one finished in the last minute."
+            : "Needs the CoinGecko Analyst feed for 1-second candles, which is not active right now."}
+        </p>
+      ) : null}
+      {failure ? (
+        <p className="mt-3 border border-rose/40 bg-panel p-3 text-sm text-rose">
+          {failure}
+          {snapshot ? " Showing the saved real run below instead." : ""}
+        </p>
+      ) : null}
+      {busy ? (
         <div className="mt-4 space-y-3" aria-busy>
           <p className="text-sm text-muted">Reading an hour of 1-second candles for every pool and fitting three models…</p>
           <div className="grid gap-3 md:grid-cols-3">
@@ -122,8 +202,7 @@ export function ResolutionChallenge({ mint, symbol, analyst }: { mint: string; s
           </div>
         </div>
       ) : null}
-      {result && !result.available ? <p className="mt-4 border border-amber/40 bg-panel p-4 text-sm text-amber">{result.message}</p> : null}
-      {result && result.available ? (
+      {result && !busy ? (
         <div className="mt-5">
           <p className="max-w-3xl font-serif text-2xl leading-snug">{verdict(result)}</p>
           <div className="mt-4 grid gap-3 md:grid-cols-3">
@@ -131,12 +210,13 @@ export function ResolutionChallenge({ mint, symbol, analyst }: { mint: string; s
               <LevelColumn key={level.barSeconds} level={level} highlight={index === 0} />
             ))}
           </div>
-          <p className="mt-3 font-mono text-[11px] text-muted">
-            {formatTs(result.startTs)} → {formatTs(result.endTs)} · pools: {result.pools.map((pool) => pool.shortLabel).join(", ")}
+          <Freshness result={result} now={now} saved={showSaved ? snapshot?.capturedAt : undefined} />
+          <p className="mt-1 font-mono text-[11px] text-muted">
+            Pools: {result.pools.map((pool) => pool.shortLabel).join(", ")}
             {result.omitted.length
               ? ` · left out (traded on under half of the 1-second bars): ${result.omitted.map((pool) => pool.name).join("; ")}`
               : ""}{" "}
-            · run {formatTs(Math.floor(result.generatedAt / 1000))} · Data by CoinGecko API
+            · Data by CoinGecko API
           </p>
           <p className="mt-2 max-w-3xl text-xs text-muted">
             Narrower bounds mean the ranking depends less on the arbitrary Cholesky ordering. They are not confidence

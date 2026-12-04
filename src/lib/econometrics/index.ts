@@ -1,5 +1,5 @@
 import { hasbrouck, type Identification, type InformationShares } from "./hasbrouck";
-import { lagCandidates, maxLagFor, xcorrLeadLag, type LeadLag } from "./leadlag";
+import { lagCandidates, maxLagFor, xcorrLeadLag, type LeadLag, type LeadLagOptions } from "./leadlag";
 import { aicOf, vecmFit } from "./vecm";
 import { ADF_CRITICAL_1PCT, spreadAdf } from "./cointegration";
 import type { Mat } from "./linalg";
@@ -8,6 +8,7 @@ export type Discovery = InformationShares &
   LeadLag & {
     lags: number;
     aic: number;
+    lagSelection?: { commonRows: number; candidates: Array<{ p: number; aic: number }> };
   };
 
 /**
@@ -57,6 +58,8 @@ function unidentified(n: number, identification: Identification): Discovery {
     bestLag: Array.from({ length: n }, zeros),
     peakCorr: Array.from({ length: n }, zeros),
     sampleSize: 0,
+    nullThreshold: Array.from({ length: n }, zeros),
+    nullDraws: 0,
     score: zeros(),
   } as Discovery;
 }
@@ -80,7 +83,44 @@ const NO_FIT = {
   failedOrderings: 0,
 };
 
-export function discover(logP: Mat, barSeconds = 60): Discovery {
+export type LagSelection = {
+  p: number;
+  aic: number;
+  /** Candidate lags that had enough residual degrees of freedom, with their AIC on the common sample. */
+  candidates: Array<{ p: number; aic: number }>;
+  /** Dependent rows every candidate was fitted on. */
+  commonRows: number;
+};
+
+/**
+ * Choose the VECM lag by AIC with every candidate fitted on the same rows.
+ * A longer lag loses its first observations, so comparing AICs from different
+ * row counts favours whichever lag drops the fewest. The candidates are
+ * therefore all fitted on the rows available to the longest feasible lag,
+ * and only the winner is re-estimated on its own full sample.
+ */
+export function selectLag(logP: Mat, barSeconds: number): LagSelection | null {
+  const T = logP.length;
+  const n = logP[0]?.length ?? 0;
+  const feasible = lagCandidates(barSeconds).filter((p) => {
+    const rows = T - p - 1;
+    const cols = n - 1 + p * n;
+    return rows >= cols + LAG_DF_MARGIN;
+  });
+  if (!feasible.length) return null;
+  const pMax = Math.max(...feasible);
+  const candidates: Array<{ p: number; aic: number }> = [];
+  for (const p of feasible) {
+    const fit = vecmFit(logP, p, pMax);
+    const aic = aicOf(fit.omega, p, n, fit.rows);
+    if (Number.isFinite(aic)) candidates.push({ p, aic });
+  }
+  if (!candidates.length) return null;
+  const best = candidates.reduce((a, b) => (b.aic < a.aic ? b : a));
+  return { p: best.p, aic: best.aic, candidates, commonRows: T - 1 - pMax };
+}
+
+export function discover(logP: Mat, barSeconds = 60, leadLag: LeadLagOptions = {}): Discovery {
   const T = logP.length;
   const n = logP[0]?.length ?? 0;
   if (n < 2) throw new Error("Need at least two venues");
@@ -121,28 +161,25 @@ export function discover(logP: Mat, barSeconds = 60): Discovery {
     });
   }
 
-  let best: { aic: number; p: number; fit: ReturnType<typeof vecmFit> } | null = null;
-  for (const p of lagCandidates(barSeconds)) {
-    const rows = T - p - 1;
-    const cols = n - 1 + p * n;
-    // Keep residual degrees of freedom so a one-hour minute sample cannot pick lag 8.
-    if (rows < cols + LAG_DF_MARGIN) continue;
-    const fit = vecmFit(logP, p);
-    const aic = aicOf(fit.omega, p, n, rows);
-    if (!Number.isFinite(aic)) continue;
-    if (!best || aic < best.aic) best = { aic, p, fit };
-  }
-  if (!best) return unidentified(n, { identified: false, reason: "short_sample", ...NO_FIT, spreadAdf: adf });
+  const selection = selectLag(logP, barSeconds);
+  if (!selection) return unidentified(n, { identified: false, reason: "short_sample", ...NO_FIT, spreadAdf: adf });
+  const best = { p: selection.p, aic: selection.aic, fit: vecmFit(logP, selection.p) };
 
   const shares = hasbrouck(best.fit.alpha, best.fit.gamma, best.fit.omega, 1);
   shares.identification.spreadAdf = adf;
-  const lead = xcorrLeadLag(logP, maxLagFor(barSeconds));
-  return { lags: best.p, aic: best.aic, ...shares, ...lead };
+  const lead = xcorrLeadLag(logP, maxLagFor(barSeconds), leadLag);
+  return {
+    lags: best.p,
+    aic: best.aic,
+    lagSelection: { commonRows: selection.commonRows, candidates: selection.candidates },
+    ...shares,
+    ...lead,
+  };
 }
 
 export { hasbrouck } from "./hasbrouck";
 export type { Identification, IdentificationReason } from "./hasbrouck";
 export { xcorrLeadLag, maxLagFor, lagCandidates } from "./leadlag";
-export { vecmFit } from "./vecm";
+export { vecmFit, aicOf } from "./vecm";
 export { adfTStat, spreadAdf, ADF_CRITICAL_1PCT } from "./cointegration";
 export { leftNullVector, ols, cholesky, permutations } from "./linalg";

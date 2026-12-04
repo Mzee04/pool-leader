@@ -232,7 +232,7 @@ describe("cdn cache headers", () => {
     expect(publicFeed["CDN-Cache-Control"]).toBe(publicFeed["Cache-Control"]);
     expect(publicFeed["Vercel-CDN-Cache-Control"]).toBe(publicFeed["Cache-Control"]);
     expect(cacheControlFor("coingecko")).toBe(
-      "public, s-maxage=10, stale-while-revalidate=50",
+      "public, s-maxage=30, stale-while-revalidate=120",
     );
   });
 });

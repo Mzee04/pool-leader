@@ -59,3 +59,13 @@ export function formatCoverage(coverage: {
   const pct = `${(coverage.fraction * 100).toFixed(coverage.fraction >= 0.995 ? 0 : 1)}%`;
   return `Analysed ${formatTs(coverage.actualStart)} → ${formatTs(coverage.actualEnd)} · ${coverage.bars.toLocaleString()}/${coverage.expectedBars.toLocaleString()} bars (${pct})`;
 }
+
+/** "42s ago", "7m ago", "3h ago" for an elapsed number of milliseconds. */
+export function formatAgo(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 90) return `${seconds}s ago`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 90) return `${minutes}m ago`;
+  const hours = Math.round(minutes / 60);
+  return hours < 48 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
+}

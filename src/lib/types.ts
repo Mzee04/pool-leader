@@ -78,7 +78,7 @@ export type MoveEvent = {
   /** Per venue, cumulative move in bp from the first bar of the replay window. */
   path?: number[][];
   /** Per venue: cleared the threshold, traded but stayed below it, or printed nothing in the window. */
-  states?: Array<"crossed" | "below_threshold" | "no_trade">;
+  states?: Array<"crossed" | "below_threshold" | "no_trade" | "missing_data">;
 };
 
 export type MapSeries = {
@@ -124,6 +124,10 @@ export type SubsampleStability = {
   spread: Array<{ min: number; max: number; sd: number }> | null;
   /** Per identified block, the venue index ranked first. */
   leaders: number[];
+  /** For each identified block, its position among the `blocks` windows. */
+  blockIndexes?: number[];
+  /** Time span of every block, unix seconds (end = close of its last bar). */
+  spans?: Array<{ start: number; end: number }>;
 };
 
 export type ModelCheck = {
@@ -140,8 +144,20 @@ export type MapMeta = {
   generatedAt?: number;
   /** Seconds the server caches this analysis before recomputing. */
   cacheSeconds?: number;
-  /** Fraction of pool-bars in the panel with no trade (close carried forward). */
+  /** Fraction of pool-bars with no trade, confirmed zero-volume plus missing (close carried forward). */
   staleShare?: number;
+  /** Fraction of pool-bars that traded. */
+  tradedShare?: number;
+  /** Fraction of pool-bars with a candle record whose volume is zero. */
+  zeroVolumeShare?: number;
+  /** Fraction of pool-bars with no candle record at all. */
+  missingShare?: number;
+  /** Circular-shift copies behind the correlation thresholds. */
+  nullDraws?: number;
+  /** Lowest and highest pairwise correlation threshold. */
+  corrThresholdRange?: { min: number; max: number };
+  /** Rows every AIC lag candidate was fitted on, and the candidates' AIC. */
+  lagSelection?: { commonRows: number; candidates: Array<{ p: number; aic: number }> };
   /** Minimum |peak cross-correlation| for a lag to be reported. */
   corrThreshold?: number;
   stability?: SubsampleStability;
@@ -178,8 +194,12 @@ export type MapResponse = {
     lagSeconds: number[][];
     /** Signed correlation at the reported lag. */
     peakCorr?: number[][];
-    /** True where |peakCorr| is below `meta.corrThreshold`, so the lag is not reported. */
+    /** True where |peakCorr| is below the pair's threshold, so the lag is not reported. */
     weak?: boolean[][];
+    /** True where the lag clears the threshold but the correlation is negative (opposite-direction moves). */
+    inverse?: boolean[][];
+    /** Per-pair threshold on |peakCorr|. */
+    threshold?: number[][];
   };
   series?: MapSeries;
   events?: MoveEvent[];

@@ -12,16 +12,17 @@ export function crossingStep(path: number[], thresholdBps: number, direction: 1 
   return null;
 }
 
-export type VenueReplayState = "waiting" | "crossed" | "below_threshold" | "no_trade";
+export type VenueReplayState = "waiting" | "crossed" | "below_threshold" | "no_trade" | "missing_data";
 
 /** What a venue shows at `step` of the animation. */
 export function venueStateAt(
   step: number,
   crossing: number | null,
-  finalState: "crossed" | "below_threshold" | "no_trade" | undefined,
+  finalState: "crossed" | "below_threshold" | "no_trade" | "missing_data" | undefined,
   lastStep: number,
 ): VenueReplayState {
   if (crossing !== null && step >= crossing) return "crossed";
   if (step < lastStep) return "waiting";
-  return finalState === "no_trade" ? "no_trade" : "below_threshold";
+  if (finalState === "no_trade" || finalState === "missing_data") return finalState;
+  return "below_threshold";
 }

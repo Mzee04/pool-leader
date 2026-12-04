@@ -11,7 +11,8 @@ const STEP_MS = 650;
 
 function stateLabel(state: ReturnType<typeof venueStateAt>, lag: number | null | undefined): string {
   if (state === "crossed") return lag === null || lag === undefined ? "moved" : lag === 0 ? "moved first" : `moved ${formatLag(lag)}`;
-  if (state === "no_trade") return "no trade in window";
+  if (state === "no_trade") return "zero-volume bars only";
+  if (state === "missing_data") return "no data records";
   if (state === "below_threshold") return "traded, below threshold";
   return "waiting";
 }
@@ -203,7 +204,8 @@ export function EventReplay({
               &ldquo;moved&rdquo; on the first bar within ±{Math.round(lastStep / 2)} bars whose own same-direction return reached{" "}
               {event.thresholdBps?.toFixed(1)} bp (40% of the trigger). Bars are {barSeconds}s candles, so pools that clear it in
               the same bar are simultaneous. &ldquo;Traded, below threshold&rdquo; printed trades but never moved that far;
-              &ldquo;no trade in window&rdquo; printed nothing and its price was carried forward. Candle-based timing, not
+              &ldquo;zero-volume bars only&rdquo; has candle records that all report zero volume (confirmed idle);
+              &ldquo;no data records&rdquo; has no traded bar and at least one bar the source did not return, so no-trade is not confirmed. Either way the price was carried forward. Candle-based timing, not
               transaction-level proof of causation.
             </p>
           </>
