@@ -43,7 +43,7 @@ describe("pool display names are unique across the whole token", () => {
       { dex: "meteora", address: "5rCf1DM8", quoteSymbol: "USDC" },
     ];
     expect(uniqueLabels(kept)).toEqual(["Orca", "Meteora"]);
-    expect(uniqueLabels(kept, universe)).toEqual(["Orca", "Meteora USDC ·5rCf"]);
+    expect(uniqueLabels(kept, universe)).toEqual(["Orca", "Meteora USDC · 5rCf"]);
   });
 });
 
@@ -84,5 +84,27 @@ describe("gated coverage line", () => {
   });
   it("keeps the no-candles wording for an empty window", () => {
     expect(formatGatedCoverage({ ...full, bars: 0, actualEnd: full.actualStart, fraction: 0 }, "inactive")).toContain("No usable candles");
+  });
+});
+
+describe("the saved demo snapshot", () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const snapshot = JSON.parse(require("node:fs").readFileSync("public/demo/snapshot.json", "utf8"));
+
+  it("is current-schema and renderable", () => {
+    expect(isDemoSnapshot(snapshot)).toBe(true);
+    expect(snapshot.map.venues.every((v: { isLo: number; isMid: number; isHi: number }) => v.isLo <= v.isMid && v.isMid <= v.isHi)).toBe(true);
+  });
+
+  it("holds a challenge hour that tells the resolution story from real data", () => {
+    const challenge = snapshot.challenge;
+    expect(challenge.available).toBe(true);
+    expect(challenge.pools.length).toBeGreaterThanOrEqual(3);
+    const widths = challenge.levels.map((level: { ok: boolean; boundWidth: number }) => (level.ok ? level.boundWidth : NaN));
+    expect(widths.every((w: number) => Number.isFinite(w))).toBe(true);
+    // bounds widen as the bars get coarser, and the leading pool changes
+    expect(widths[0]).toBeLessThan(widths[1]);
+    expect(widths[1]).toBeLessThan(widths[2]);
+    expect(challenge.comparison.leaderChanged).toBe(true);
   });
 });

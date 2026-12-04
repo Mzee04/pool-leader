@@ -14,6 +14,7 @@ import type { WindowId } from "@/lib/types";
  *   SNAPSHOT_TOKEN          curated symbol or mint (default SOL)
  *   SNAPSHOT_WINDOW         1h | 6h | 24h for the map (default 6h)
  *   SNAPSHOT_CHALLENGE_AGO  hours back to take the Resolution Challenge hour from (default 0 = last hour)
+ *   SNAPSHOT_CHALLENGE_END_TS  unix seconds: pin the challenge hour to end exactly there (overrides ..._AGO)
  * Needs COINGECKO_API_KEY (Analyst). The key is never written to the file.
  */
 it("writes the demo snapshot", async () => {
@@ -24,7 +25,8 @@ it("writes the demo snapshot", async () => {
   if (!client.hasKey()) throw new Error("COINGECKO_API_KEY is required to capture a snapshot.");
 
   const map = await buildMap(token.mint, windowId, client);
-  const at = Date.now() - ago * 3_600_000;
+  const pinnedEnd = Number(process.env.SNAPSHOT_CHALLENGE_END_TS ?? "0");
+  const at = pinnedEnd > 0 ? (pinnedEnd + 1) * 1000 : Date.now() - ago * 3_600_000;
   const challengeClient = new CoinGeckoClient({ now: () => at + (Date.now() - startedAt) });
   const startedAt = Date.now();
   const challenge = await computeChallenge(token.mint, "1h", challengeClient);
