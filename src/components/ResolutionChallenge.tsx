@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { isCurrentSchema, SCHEMA_VERSION } from "@/lib/schema";
 import { dedupeLabels, formatAgo, formatShare, formatTs, formatTsWat } from "@/lib/format";
 import type { ChallengeLevel, ChallengeResponse } from "@/lib/challenge-types";
 
@@ -113,9 +114,18 @@ export function ResolutionChallenge({
     setUseSaved(false);
     setState((previous) => ({ phase: "loading", mint, result: previous.mint === mint ? previous.result : undefined }));
     try {
-      const response = await fetch(`/api/challenge?token=${mint}${fresh ? `&fresh=1&r=${Date.now()}` : ""}`, { cache: fresh ? "no-store" : "default" });
-      const body = (await response.json()) as ChallengeResponse & { error?: string };
-      if (!response.ok) throw new Error(body.error || "The challenge did not come back.");
+      const fetchOnce = async (bust: boolean) => {
+        const response = await fetch(`/api/challenge?token=${mint}&v=${SCHEMA_VERSION}${bust ? `&fresh=1&r=${Date.now()}` : ""}`, {
+          cache: bust ? "no-store" : "default",
+        });
+        const parsed = (await response.json()) as ChallengeResponse & { error?: string };
+        if (!response.ok) throw new Error(parsed.error || "The challenge did not come back.");
+        return parsed;
+      };
+      let body = await fetchOnce(fresh);
+      // A result from an older schema (for example an old bound scale) is never shown: refetch once past every cache.
+      if (body.available && !isCurrentSchema(body)) body = await fetchOnce(true);
+      if (body.available && !isCurrentSchema(body)) throw new Error("The server sent an out-of-date challenge. Reload the page.");
       setNow(Date.now());
       setState({ phase: "done", result: body, mint });
     } catch (reason) {

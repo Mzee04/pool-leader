@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 
 import { Diagnostics } from "@/components/Diagnostics";
@@ -14,7 +14,8 @@ import { ShareModal } from "@/components/ShareModal";
 import { CURATED_TOKENS, curatedByMint, findCurated, isSolanaMint } from "@/lib/tokens";
 import { isWindowId } from "@/lib/sampling";
 import { exportFileName, mapToCsv } from "@/lib/export";
-import { dedupeLabels, formatAgo, formatCoverage, formatTs, formatTsWat } from "@/lib/format";
+import { dedupeLabels, formatAgo, formatCoverage, formatGatedCoverage, formatTs, formatTsWat } from "@/lib/format";
+import { isCurrentSchema, SCHEMA_VERSION } from "@/lib/schema";
 import { isDemoSnapshot, SNAPSHOT_PATH, snapshotBannerText, type DemoSnapshot } from "@/lib/snapshot";
 import type { MapResponse, PoolsResponse, Resolution, WindowId } from "@/lib/types";
 
@@ -56,6 +57,7 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
   const [attempt, setAttempt] = useState(0);
   const [markerTs, setMarkerTs] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const bustNext = useRef(false);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 15_000);
@@ -64,7 +66,7 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch(SNAPSHOT_PATH, { signal: controller.signal })
+    fetch(`${SNAPSHOT_PATH}?v=${SCHEMA_VERSION}`, { signal: controller.signal })
       .then((response) => (response.ok ? response.json() : null))
       .then((body: unknown) => {
         if (isDemoSnapshot(body)) setSnapshot(body);
@@ -93,7 +95,7 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
     setPhase("loading");
     setError(null);
     setPreview(null);
-    const pools = fetch(`/api/pools?token=${mint}`, { signal: controller.signal })
+    const pools = fetch(`/api/pools?token=${mint}&v=${SCHEMA_VERSION}`, { signal: controller.signal })
       .then(async (response) => {
         const body = (await response.json()) as PoolsResponse & { error?: string };
         if (!response.ok) throw new Error(body.error || "Could not list pools.");
@@ -104,10 +106,27 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
         if (reason instanceof Error && reason.name === "AbortError") return;
       });
 
-    const mapRequest = fetch(`/api/map?token=${mint}&window=${windowId}&res=auto`, { signal: controller.signal })
-      .then(async (response) => {
-        const body = (await response.json()) as MapResponse & { error?: string };
-        if (!response.ok) throw new Error(body.error || "Could not build the map.");
+    // `v` keys every cache (browser, CDN) to the current payload schema. A response from an older schema, or one that is
+    // already stale on arrival, is never shown: it is refetched once, past every cache, and an old one that still comes
+    // back is an error rather than a result.
+    const load = async (bust: boolean): Promise<MapResponse> => {
+      const url = `/api/map?token=${mint}&window=${windowId}&res=auto&v=${SCHEMA_VERSION}${bust ? `&r=${Date.now()}` : ""}`;
+      const response = await fetch(url, { signal: controller.signal, cache: bust ? "no-store" : "default" });
+      const body = (await response.json()) as MapResponse & { error?: string };
+      if (!response.ok) throw new Error(body.error || "Could not build the map.");
+      return body;
+    };
+    const mapRequest = (async () => {
+      let body = await load(bustNext.current);
+      bustNext.current = false;
+      const outdated = (candidate: MapResponse) =>
+        !isCurrentSchema(candidate) ||
+        (Boolean(candidate.meta?.generatedAt) && Date.now() - (candidate.meta?.generatedAt ?? 0) > STALE_AFTER_MS);
+      if (outdated(body)) body = await load(true);
+      if (!isCurrentSchema(body)) throw new Error("The server sent an out-of-date result. Reload the page.");
+      return body;
+    })()
+      .then((body) => {
         setMap(body);
         setNow(Date.now());
         if (body.meta?.resolution) setResolution(body.meta.resolution);
@@ -134,13 +153,35 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
     setMarkerTs(null);
   }, [map]);
 
+  // A tab left open, or restored from the back/forward cache, must not keep showing an analysis that has gone stale.
+  const liveGeneratedAt = liveMap?.meta?.generatedAt;
+  const refreshIfStale = useCallback(() => {
+    if (document.visibilityState === "hidden" || !liveGeneratedAt) return;
+    if (Date.now() - liveGeneratedAt > STALE_AFTER_MS) {
+      bustNext.current = true;
+      setAttempt((current) => current + 1);
+    }
+  }, [liveGeneratedAt]);
+  useEffect(() => {
+    document.addEventListener("visibilitychange", refreshIfStale);
+    window.addEventListener("pageshow", refreshIfStale);
+    return () => {
+      document.removeEventListener("visibilitychange", refreshIfStale);
+      window.removeEventListener("pageshow", refreshIfStale);
+    };
+  }, [refreshIfStale]);
+
   const symbol =
     (fromSnapshot ? map?.token.symbol : undefined) ??
     (map?.token.mint === mint ? map.token.symbol : undefined) ??
     curatedByMint(mint)?.symbol ??
     (preview?.token.mint === mint ? preview.token.symbol : undefined) ??
     mint.slice(0, 4).toUpperCase();
-  const badge = map?.meta?.resolution.label ?? resolution?.label ?? "Resolving feed…";
+  const requestedSymbol = curatedByMint(mint)?.symbol ?? (preview?.token.mint === mint ? preview.token.symbol : undefined) ?? mint.slice(0, 4).toUpperCase();
+  const badge =
+    fromSnapshot && snapshot
+      ? `SAVED SNAPSHOT · ${snapshot.map.token.symbol} ${(snapshot.map.meta?.window ?? "6h").toUpperCase()} · NOT LIVE`
+      : (map?.meta?.resolution.label ?? resolution?.label ?? "Resolving feed…");
   const analyst = (liveMap?.meta?.resolution.source ?? resolution?.source) === "coingecko";
 
   const sectionVenues = map?.venues ?? [];
@@ -157,14 +198,24 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
             Pool Leader
           </h1>
           <p className="mt-3 max-w-xl text-base leading-relaxed text-muted">
-            Which pool discovers the price of <span className="text-paper">{symbol}</span>? A venue-by-venue map of
-            who moves first, estimated from CoinGecko on-chain candles.
+            {fromSnapshot ? (
+              <>
+                Showing a saved <span className="text-paper">{symbol}</span> snapshot, not live. You asked for{" "}
+                <span className="text-paper">{requestedSymbol}</span>, which has no live result right now, so nothing below is{" "}
+                {requestedSymbol} data.
+              </>
+            ) : (
+              <>
+                Which pool discovers the price of <span className="text-paper">{symbol}</span>? A venue-by-venue map of
+                who moves first, estimated from CoinGecko on-chain candles.
+              </>
+            )}
           </p>
         </div>
         <div className="md:text-right">
           <p
             className={`inline-block border px-2 py-1 font-mono text-[11px] tracking-[0.14em] ${
-              analyst ? "border-acid/70 text-acid" : "border-amber/70 text-amber"
+              analyst && !fromSnapshot ? "border-acid/70 text-acid" : "border-amber/70 text-amber"
             }`}
           >
             {badge}
@@ -308,7 +359,7 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
               <ul className="mt-4 flex flex-wrap gap-2">
                 {orderedPreview.map((pool) => (
                   <li key={pool.address} className="border border-paper/15 px-2 py-1 font-mono text-xs text-paper/80">
-                    {pool.dexLabel} · {pool.name}
+                    {pool.displayName ?? `${pool.dexLabel} · ${pool.name}`}
                   </li>
                 ))}
               </ul>
@@ -340,13 +391,13 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
             <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-amber">{gatedKicker(liveMap.reason)}</p>
             <p className="mt-2 max-w-2xl font-serif text-3xl leading-tight">{liveMap.message}</p>
             {liveMap.coverage ? (
-              <p className="mt-3 font-mono text-xs text-muted">{formatCoverage(liveMap.coverage)}. Data by CoinGecko API.</p>
+              <p className="mt-3 font-mono text-xs text-muted">{formatGatedCoverage(liveMap.coverage, liveMap.reason)}. Data by CoinGecko API.</p>
             ) : null}
             {liveMap.pools.length ? (
               <ul className="mt-4 space-y-1 font-mono text-sm text-muted">
                 {liveMap.pools.map((pool) => (
                   <li key={pool.address}>
-                    {pool.dexLabel} · {pool.name}
+                    {pool.displayName ?? `${pool.dexLabel} · ${pool.name}`}
                   </li>
                 ))}
               </ul>
@@ -361,7 +412,7 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
             <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-amber">Saved demo snapshot, not live</p>
             <p className="mt-2 max-w-3xl text-sm leading-relaxed text-paper/90">
               {snapshotBannerText({
-                requested: { symbol: curatedByMint(mint)?.symbol ?? preview?.token.symbol ?? mint.slice(0, 4).toUpperCase(), window: windowId },
+                requested: { symbol: requestedSymbol, window: windowId },
                 shown: { symbol: snapshot.map.token.symbol, window: snapshot.map.meta?.window ?? "6h" },
                 capturedWat: formatTsWat(Math.floor(snapshot.capturedAt / 1000)),
                 capturedUtc: formatTs(Math.floor(snapshot.capturedAt / 1000)),
@@ -415,7 +466,7 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
               {map.omitted?.length ? (
                 <p className="mt-3 max-w-3xl text-sm leading-relaxed text-muted">
                   Listed but not in this race:{" "}
-                  {dedupeLabels(map.omitted.map((pool) => `${pool.dexLabel} · ${pool.name}`)).join("; ")}.{" "}
+                  {dedupeLabels(map.omitted.map((pool) => pool.displayName ?? `${pool.dexLabel} · ${pool.name}`)).join("; ")}.{" "}
                   {omittedReason(map.omitted)}
                 </p>
               ) : null}

@@ -275,7 +275,7 @@ describe("demo snapshot validation", () => {
   it("accepts a full map response and rejects gated or partial files", () => {
     expect(isDemoSnapshot(null)).toBe(false);
     expect(isDemoSnapshot({ version: 1, capturedAt: 1, map: { gated: true } })).toBe(false);
-    const map = { gated: false, meta: {}, series: {}, pairwise: {}, events: [], venues: [{}] } as unknown as MapResponse;
+    const map = { schemaVersion: 3, gated: false, meta: {}, series: {}, pairwise: {}, events: [], venues: [{}] } as unknown as MapResponse;
     expect(isDemoSnapshot({ version: 1, capturedAt: 1, map, challenge: null })).toBe(true);
     expect(isDemoSnapshot({ version: 2, capturedAt: 1, map })).toBe(false);
   });

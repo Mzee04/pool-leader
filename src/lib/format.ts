@@ -63,6 +63,21 @@ export function formatCoverage(coverage: {
   return `Analysed ${formatTs(coverage.actualStart)} → ${formatTs(coverage.actualEnd)} · ${coverage.bars.toLocaleString()}/${coverage.expectedBars.toLocaleString()} bars (${pct})`;
 }
 
+/**
+ * Coverage line for a window the analysis refused to run on. It says what the feed returned and why that was not
+ * enough, so "1,440/1,440 bars (100%)" is never read as a successful analysis.
+ */
+export function formatGatedCoverage(
+  coverage: { actualStart: number; actualEnd: number; bars: number; expectedBars: number; fraction: number },
+  reason?: string,
+): string {
+  if (coverage.bars <= 0 || coverage.actualEnd <= coverage.actualStart) return formatCoverage(coverage);
+  const received = `Candles received for ${formatTs(coverage.actualStart)} → ${formatTs(coverage.actualEnd)}: ${coverage.bars.toLocaleString()} of ${coverage.expectedBars.toLocaleString()} bars`;
+  if (reason === "inactive") return `${received}, but too few pools traded on overlapping bars to run the analysis`;
+  if (reason === "short_sample") return `${received}, but the overlapping sample is too short to run the analysis`;
+  return `${received}; the analysis did not run on them`;
+}
+
 /** "12-04 20:52:10 WAT" (UTC+1, West Africa Time) for a unix-seconds timestamp. */
 export function formatTsWat(ts: number): string {
   const date = new Date((ts + 3600) * 1000);

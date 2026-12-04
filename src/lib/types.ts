@@ -22,6 +22,8 @@ export type TokenSummary = {
 export type PoolSummary = {
   dex: string;
   dexLabel: string;
+  /** "DEX · pair", with a short address suffix when another pool of this token reads the same. Unique per token. */
+  displayName?: string;
   address: string;
   name: string;
   baseMint: string;
@@ -38,6 +40,8 @@ export type OmittedPool = PoolSummary & {
 export type VenueResult = {
   dex: string;
   dexLabel: string;
+  /** Same as `PoolSummary.displayName`. */
+  displayName?: string;
   address: string;
   name: string;
   label: string;
@@ -181,6 +185,8 @@ export type MapMeta = {
 };
 
 export type MapResponse = {
+  /** Payload schema; the client rejects any other value. See schema.ts. */
+  schemaVersion?: number;
   gated: boolean;
   reason?: "needs_two_pools" | "inactive" | "short_sample" | "unstable" | "unidentified";
   message?: string;
