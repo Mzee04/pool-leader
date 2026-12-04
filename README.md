@@ -53,7 +53,7 @@ Endpoints, all under `/networks/solana`:
 
 Startup probes one SOL/USDC pool at `timeframe=second&aggregate=1`. A 401, 403, 429, or 5xx drops the process onto the public minute feed instead of failing the demo. Requests sit in a single queue (150ms apart on the pro host, 2.2s apart on the public host) with retry/backoff on 429. Responses are cached in memory and the route sets `Cache-Control: s-maxage` (10s paid, 60s public).
 
-Pools are kept only when the mint is the base token, liquidity and 24h volume are each above $20,000, and the quote is a USD stable (USDC, USDT, USD1, PYUSD, …) or SOL. LST and other non-numeraire quotes (bSOL, JitoSOL, POLLY, …) are removed. A mint with fewer than two qualifying pools is gated instead of being given a fake leader. Pools that trade on less than half the bars in the window are dropped for the same reason. At most six pools are estimated, so every Cholesky ordering is enumerated.
+Pools are kept only when the mint is the base token, liquidity and 24h volume are each above $20,000, and the quote is a USD stable (USDC, USDT, USD1, PYUSD, USDH, UXD, USDS) or wrapped SOL, matched by **canonical mint address** (a token that merely calls itself "USDC" is ignored). LST and other non-numeraire quotes (bSOL, JitoSOL, POLLY, …) are removed. A mint with fewer than two qualifying pools is gated instead of being given a fake leader. Pools that trade on less than half the bars of the requested window are dropped first, and the overlap is computed from the pools that remain. At most six pools are estimated, so every Cholesky ordering is enumerated.
 
 ## How Solana is used
 
@@ -63,13 +63,16 @@ The unit of analysis is a **Solana mint** and the **Solana DEX pools** that trad
 
 Full notes live at `/methodology`. Short version:
 
+- One shared cutoff for every pool: the window ends at the last fully closed bar (the unfinished current candle is never read), each page asks only for the bars still missing, and anything outside the window is trimmed. The page shows the window actually analysed and its bar coverage.
+- One source and one resolution per analysis. If the paid feed fails on any page, the whole panel is re-read from the public minute feed; candles are never mixed.
 - Log prices, reference = deepest pool. Spreads against that pool are the known cointegrating relations (law of one price).
 - VECM by OLS, lag chosen by AIC. One-second samples may use a longer lag.
-- **Hasbrouck information share:** fraction of efficient-price variance attributed to each pool. Because a Cholesky factor depends on ordering, the app reports the min and max over all `n!` orderings (`n ≤ 6`) and ranks by the renormalised midpoint. Non-overlapping bounds are badged **Leader**; overlapping bounds are **Contested**.
+- **Identification gate:** before any share is shown, the app checks that every pool's price actually moved, that each spread against the reference mean-reverts (ADF, 1% level), that the adjustment matrix α has full rank, that the residual covariance is not singular, and that no Cholesky factor needed more than a tiny scale-relative ridge. If any check fails the map says "not enough evidence to name a leader" instead of ranking pools.
+- **Hasbrouck information share:** fraction of efficient-price variance attributed to each pool. Because a Cholesky factor depends on ordering, the app reports the min and max over all `n!` orderings (`n ≤ 6`) and ranks by the renormalised midpoint. These are **ordering bounds, not confidence intervals**: they measure ordering ambiguity, not sampling error. Non-overlapping bounds are badged **Leader**; overlapping bounds are **Contested**.
 - **Gonzalo–Granger component share:** the common-trend weights (left null of the adjustment matrix). A negative weight is flagged unreliable and the rank falls back to the information share.
-- **Lead–lag:** cross-correlation of standardised returns. Positive means that pool moved first. The replay lists the largest jumps and which pool printed them first.
+- **Lead–lag:** cross-correlation of standardised returns. Positive means that pool moved first. The replay lists the largest jumps and which pool printed them first; when several pools move inside the same candle it says the order is unresolved at that resolution rather than picking one.
 
-One-minute bars leave a lot of contemporaneous correlation, so the bounds stay wide. One-second bars are what collapse them. That comparison is the reason the Analyst key matters, and the map says so when you are on the public feed.
+One-minute bars leave a lot of contemporaneous correlation, so the ordering bounds tend to stay wide. Our working **hypothesis** is that one-second bars (Analyst key) narrow them, as Hasbrouck (1995, 2003) suggests; that is not guaranteed for every token or window, and the page prints the mean bound width so you can check.
 
 The econometrics are a TypeScript port of `proto/leadlag.py`. `npm test` checks a synthetic market where venue A sees the shock immediately, B one bar later, and C two bars later (information share of A above 0.95), and checks numeric parity with the Python prototype on a saved panel.
 

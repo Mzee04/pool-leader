@@ -35,7 +35,7 @@ export function Scoreboard({
             <th className="sticky left-0 z-20 w-14 min-w-14 bg-ink py-2 pr-2 font-medium">#</th>
             <th className="sticky left-14 z-20 min-w-40 bg-ink py-2 pr-3 font-medium">Venue</th>
             <th className="py-2 pr-3 font-medium">IS mid</th>
-            <th className="w-40 py-2 pr-3 font-medium">Hasbrouck bounds</th>
+            <th className="w-40 py-2 pr-3 font-medium" title="Min and max over every Cholesky ordering. Not a confidence interval.">Ordering bounds</th>
             <th className="py-2 pr-3 font-medium">GG CS</th>
             <th className="py-2 pr-3 font-medium">Lead</th>
             <th className="py-2 pr-3 font-medium">Activity</th>
@@ -53,7 +53,7 @@ export function Scoreboard({
                 </td>
                 <td className="sticky left-14 z-20 min-w-40 bg-ink py-4 pr-4 shadow-[8px_0_12px_-12px_rgba(0,0,0,0.8)]">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-serif text-xl">{venue.dexLabel}</span>
+                    <span className="font-serif text-xl">{venue.shortLabel}</span>
                     {top ? (
                       <span
                         className={`border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.16em] ${
@@ -94,6 +94,10 @@ export function Scoreboard({
           })}
         </tbody>
       </table>
+      <p className="mt-3 max-w-3xl text-xs text-muted">
+        Ordering bounds are the minimum and maximum Hasbrouck share across every Cholesky ordering of the pools. They
+        measure ordering ambiguity, not sampling uncertainty, and are not confidence intervals.
+      </p>
       {!ggReliable ? (
         <p className="mt-3 max-w-3xl text-sm text-amber">
           † Gonzalo–Granger weights are unreliable here (a negative share, or weak error correction). The ranking uses

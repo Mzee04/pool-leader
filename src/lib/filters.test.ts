@@ -10,6 +10,13 @@ import type { Resolution } from "./types";
 
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const PUMP = "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn";
+const USDT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
+const USD1 = "USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB";
+const PYUSD = "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo";
+const BSOL = "bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1";
+const JITOSOL = "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn";
+const MSOL = "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So";
+const FAKE_USDC = "FakeUSDCmint1111111111111111111111111111111";
 
 function pool(partial: Partial<RawPool> & Pick<RawPool, "name" | "address">): RawPool {
   return {
@@ -27,17 +34,17 @@ describe("pool filter", () => {
     const raw = [
       pool({ address: "a", name: "PUMP / USDC", liquidityUsd: 50_000 }),
       pool({ address: "b", name: "PUMP / SOL", quoteMint: SOL_MINT, liquidityUsd: 40_000 }),
-      pool({ address: "c", name: "PUMP / bSOL", liquidityUsd: 9_000_000 }),
-      pool({ address: "d", name: "PUMP / JitoSOL", liquidityUsd: 8_000_000 }),
-      pool({ address: "e", name: "PUMP / POLLY", liquidityUsd: 7_000_000 }),
+      pool({ address: "c", name: "PUMP / bSOL", quoteMint: BSOL, liquidityUsd: 9_000_000 }),
+      pool({ address: "d", name: "PUMP / JitoSOL", quoteMint: JITOSOL, liquidityUsd: 8_000_000 }),
+      pool({ address: "e", name: "PUMP / POLLY", quoteMint: "PoLLYmint11111111111111111111111111111111111", liquidityUsd: 7_000_000 }),
       pool({ address: "f", name: "PUMP / USDC 0.25%", liquidityUsd: 30_000 }),
       pool({ address: "g", name: "OTHER / USDC", baseMint: "not-the-token", liquidityUsd: 1_000_000 }),
       pool({ address: "h", name: "PUMP / USDC", liquidityUsd: 10_000, volume24hUsd: 10_000 }),
-      pool({ address: "i", name: "PUMP / USDT", liquidityUsd: 70_000 }),
+      pool({ address: "i", name: "PUMP / USDT", quoteMint: USDT, liquidityUsd: 70_000 }),
       pool({ address: "j", name: "PUMP / SOL 0.05%", quoteMint: SOL_MINT, liquidityUsd: 60_000 }),
-      pool({ address: "k", name: "PUMP / USD1", liquidityUsd: 55_000 }),
+      pool({ address: "k", name: "PUMP / USD1", quoteMint: USD1, liquidityUsd: 55_000 }),
       pool({ address: "l", name: "PUMP / USDC", liquidityUsd: 45_000 }),
-      pool({ address: "m", name: "PUMP / PYUSD", liquidityUsd: 35_000 }),
+      pool({ address: "m", name: "PUMP / PYUSD", quoteMint: PYUSD, liquidityUsd: 35_000 }),
     ];
     const selected = selectPools(raw, PUMP);
     expect(selected.eligible).toBe(8);
@@ -64,12 +71,24 @@ describe("pool filter", () => {
     const selected = selectPools(
       [
         pool({ address: "only", name: "PUMP / USDC" }),
-        pool({ address: "lst", name: "PUMP / mSOL", liquidityUsd: 5_000_000 }),
+        pool({ address: "lst", name: "PUMP / mSOL", quoteMint: MSOL, liquidityUsd: 5_000_000 }),
       ],
       PUMP,
     );
     expect(selected.eligible).toBe(1);
     expect(selected.pools).toHaveLength(1);
+  });
+
+  it("matches quotes by canonical mint, so a counterfeit USDC is left out", () => {
+    const selected = selectPools(
+      [
+        pool({ address: "real", name: "PUMP / USDC" }),
+        pool({ address: "fake", name: "PUMP / USDC", quoteMint: FAKE_USDC, liquidityUsd: 9_000_000, volume24hUsd: 9_000_000 }),
+        pool({ address: "unnamed", name: "PUMP", quoteMint: USDT }),
+      ],
+      PUMP,
+    );
+    expect(selected.pools.map((item) => item.address).sort()).toEqual(["real", "unnamed"]);
   });
 
   it("does not treat SOL/SOL as a dollar venue", () => {
@@ -103,6 +122,44 @@ describe("panel and events", () => {
     expect(panel.keep).toEqual([0, 2]);
     expect(panel.dropped).toEqual([{ index: 1, reason: "no_candles" }]);
     expect(panel.logP[0]).toHaveLength(2);
+  });
+
+  it("reports a same-bar tie instead of a winner when venues move in one candle", () => {
+    const T = 40;
+    const logP = Array.from({ length: T }, (_, t) => (t >= 20 ? [0.01, 0.01, 0] : [0, 0, 0]));
+    for (let t = 22; t < T; t++) logP[t]![2] = 0.01;
+    const events = whoMovedFirst(logP, 1, 4);
+    expect(events).toHaveLength(1);
+    expect(events[0]!.simultaneous).toBe(true);
+    expect(events[0]!.leaders).toEqual([0, 1]);
+    expect(events[0]!.lagBars).toEqual([0, 0, 2]);
+  });
+
+  it("keeps the overlap of healthy pools when a short-lived sparse pool is dropped", () => {
+    const healthyA = Array.from({ length: 60 }, (_, i) => ({ ts: i * 60, close: 10 + Math.sin(i), volume: 5 }));
+    const healthyB = healthyA.map((candle) => ({ ...candle, close: candle.close + 0.01 }));
+    const late = Array.from({ length: 8 }, (_, i) => ({ ts: (52 + i) * 60, close: 10, volume: 5 }));
+    const panel = buildPanel([healthyA, healthyB, late], 60, 0.5, { startTs: 0, endTs: 59 * 60 });
+    expect(panel.keep).toEqual([0, 1]);
+    expect(panel.dropped).toEqual([{ index: 2, reason: "sparse_activity" }]);
+    expect(panel.ts).toHaveLength(60);
+  });
+
+  it("trims candles outside the requested window", () => {
+    const a = Array.from({ length: 70 }, (_, i) => ({ ts: i * 60, close: 10 + i, volume: 5 }));
+    const b = a.map((candle) => ({ ...candle, close: candle.close + 1 }));
+    const panel = buildPanel([a, b], 60, 0.5, { startTs: 5 * 60, endTs: 64 * 60 });
+    expect(panel.ts[0]).toBe(300);
+    expect(panel.ts[panel.ts.length - 1]).toBe(64 * 60);
+    expect(panel.ts).toHaveLength(60);
+  });
+
+  it("carries a pool's last close to the window end instead of trimming every pool", () => {
+    const a = Array.from({ length: 60 }, (_, i) => ({ ts: i * 60, close: 10 + i, volume: 5 }));
+    const b = a.slice(0, 57).map((candle) => ({ ...candle, close: candle.close + 1 }));
+    const panel = buildPanel([a, b], 60, 0.5, { startTs: 0, endTs: 59 * 60 });
+    expect(panel.ts).toHaveLength(60);
+    expect(panel.logP[59]![1]).toBeCloseTo(Math.log(67), 8);
   });
 
   it("names the venue that repriced one and two bars earlier", () => {

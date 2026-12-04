@@ -72,9 +72,11 @@ describe("CoinGecko client", () => {
     const candles = await client.getOhlcv({
       pool: "Abcdefghijkmnopqrstuvwxyz123456789",
       mint: SOL,
-      timeframe: "second",
+      source: "geckoterminal",
+      timeframe: "minute",
       aggregate: 1,
-      bars: 10,
+      startTs: 1_700_000_000 - 540,
+      endTs: 1_700_000_000,
     });
     expect(candles).toHaveLength(1);
     expect(seen.every((call) => call.url.startsWith("https://api.geckoterminal.com/api/v2/"))).toBe(true);
@@ -156,37 +158,6 @@ describe("CoinGecko client", () => {
     expect(first).toHaveLength(1);
     expect(second).toEqual(first);
     expect(calls).toBe(2);
-  });
-
-  it("asks for one minute bar per minute of window after a second-feed refusal", async () => {
-    const seen: string[] = [];
-    const fetchImpl: typeof fetch = async (input) => {
-      const url = String(input);
-      seen.push(url);
-      if (url.includes("/ohlcv/second") && url.includes("limit=1000")) {
-        return jsonResponse({ error: "paid only" }, 401);
-      }
-      if (url.includes("/pools?")) return jsonResponse(poolBody("PoolMinute11111111111111111111111111111", "SOL / USDC"));
-      return jsonResponse(ohlcvBody());
-    };
-    const client = new CoinGeckoClient({
-      fetchImpl,
-      env: { COINGECKO_API_KEY: "analyst-key" },
-      publicGapMs: 0,
-      proGapMs: 0,
-      sleep: async () => undefined,
-      backoffMs: [0],
-    });
-    await client.getOhlcv({
-      pool: "PoolMinute11111111111111111111111111111",
-      mint: SOL,
-      timeframe: "second",
-      aggregate: 1,
-      bars: 3600,
-      windowSeconds: 3600,
-    });
-    const minute = seen.find((url) => url.includes("/ohlcv/minute"));
-    expect(minute).toContain("limit=60");
   });
 
   it("refuses extra public work once the queue is already past 40 seconds", async () => {

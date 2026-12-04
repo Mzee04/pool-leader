@@ -47,3 +47,15 @@ export function formatTs(ts: number): string {
 export function shortAddress(address: string): string {
   return address.slice(0, 4);
 }
+
+/** "Analysed 12-04 11:00:00 UTC → 12-04 17:00:00 UTC · 360/360 bars (100%)". */
+export function formatCoverage(coverage: {
+  actualStart: number;
+  actualEnd: number;
+  bars: number;
+  expectedBars: number;
+  fraction: number;
+}): string {
+  const pct = `${(coverage.fraction * 100).toFixed(coverage.fraction >= 0.995 ? 0 : 1)}%`;
+  return `Analysed ${formatTs(coverage.actualStart)} → ${formatTs(coverage.actualEnd)} · ${coverage.bars.toLocaleString()}/${coverage.expectedBars.toLocaleString()} bars (${pct})`;
+}

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import golden from "./golden.json";
 import { hasbrouck } from "./hasbrouck";
-import { discover, leftNullVector, ols, permutations, vecmFit } from "./index";
+import { adfTStat, discover, leftNullVector, minObsFor, ols, permutations, vecmFit } from "./index";
 import { mulberry32 } from "./linalg";
 
 type Golden = {
@@ -75,6 +75,7 @@ describe("prototype parity", () => {
   it("matches proto/leadlag.py on the golden delayed-price panel", () => {
     const result = discover(fixture.logP, 60);
     expect(result.lags).toBe(fixture.expected.lags);
+    expect(result.identification.identified).toBe(true);
     closeTo(result.isLo, fixture.expected.is_lo, 4);
     closeTo(result.isHi, fixture.expected.is_hi, 4);
     closeTo(result.isMid, fixture.expected.is_mid, 4);
@@ -93,7 +94,7 @@ describe("prototype parity", () => {
 });
 
 describe("degenerate information shares", () => {
-  it("stays finite when error correction vanishes", () => {
+  it("refuses to identify shares when error correction vanishes (zero-rank α)", () => {
     const result = hasbrouck(
       [
         [0, 0],
@@ -117,6 +118,89 @@ describe("degenerate information shares", () => {
     expect(values.every(Number.isFinite)).toBe(true);
     expect(result.weakErrorCorrection).toBe(true);
     expect(result.ggReliable).toBe(false);
+    expect(result.identification.identified).toBe(false);
+    expect(result.identification.reason).toBe("alpha_rank");
+  });
+
+  it("refuses a near-zero α even when the trend scale looks fine", () => {
+    const result = hasbrouck(
+      [
+        [1e-12, 0],
+        [0, 1e-12],
+        [0, 0],
+      ],
+      [Array.from({ length: 3 }, () => [0, 0, 0])],
+      [
+        [1, 0.2, 0.1],
+        [0.2, 1, 0.1],
+        [0.1, 0.1, 1],
+      ],
+    );
+    expect(result.identification.identified).toBe(false);
+    expect(result.identification.reason).toBe("alpha_rank");
+  });
+
+  it("refuses a singular residual covariance instead of regularizing it into a share", () => {
+    const result = hasbrouck(
+      [
+        [-0.5, 0],
+        [0.5, 0],
+        [0, 0.5],
+      ],
+      [Array.from({ length: 3 }, () => [0, 0, 0])],
+      [
+        [1, 1, 0],
+        [1, 1, 0],
+        [0, 0, 1],
+      ],
+    );
+    expect(result.identification.identified).toBe(false);
+    expect(result.identification.reason).toBe("ill_conditioned");
+  });
+
+  it("never names a leader on constant prices", () => {
+    const flat = Array.from({ length: 60 }, () => [Math.log(1.5), Math.log(1.5)]);
+    const result = discover(flat, 60);
+    expect(result.identification.identified).toBe(false);
+    expect(result.identification.reason).toBe("no_innovations");
+    expect(result.isMid.every((value) => value === 0)).toBe(true);
+    expect(result.stable).toBe(false);
+  });
+
+  it("does not identify shares between independent random walks", () => {
+    let identified = 0;
+    for (let seed = 1; seed <= 100; seed++) {
+      const rng = mulberry32(seed);
+      let a = 0;
+      let b = 0;
+      let c = 0;
+      const walk = Array.from({ length: 360 }, () => {
+        a += gaussian(rng) * 1e-3;
+        b += gaussian(rng) * 1e-3;
+        c += gaussian(rng) * 1e-3;
+        return [a, b, c];
+      });
+      const result = discover(walk, 60);
+      if (result.identification.identified) identified++;
+      else expect(result.identification.reason).toBe("no_cointegration");
+    }
+    expect(identified).toBeLessThanOrEqual(2);
+  });
+
+  it("returns a short-sample flag instead of throwing when no VECM lag fits", () => {
+    const rng = mulberry32(4);
+    const panel = Array.from({ length: 30 }, () => Array.from({ length: 6 }, () => gaussian(rng) * 1e-3));
+    expect(minObsFor(6)).toBeGreaterThan(30);
+    const result = discover(panel, 60);
+    expect(result.identification.reason).toBe("short_sample");
+    expect(result.identification.identified).toBe(false);
+  });
+
+  it("finds strong mean reversion in an arbitraged spread", () => {
+    const rng = mulberry32(8);
+    let s = 0;
+    const spread = Array.from({ length: 500 }, () => (s = 0.3 * s + gaussian(rng)));
+    expect(adfTStat(spread, 1)).toBeLessThan(-10);
   });
 });
 
@@ -132,6 +216,7 @@ describe("synthetic leader", () => {
     expect(result.bestLag[0]![1]).toBe(1);
     expect(result.bestLag[0]![2]).toBe(2);
     expect(result.nPerms).toBe(6);
+    expect(result.identification.identified).toBe(true);
     expect(result.lags).toBeLessThanOrEqual(8);
     const share = result.isMid.reduce((sum, value) => sum + value, 0);
     expect(share).toBeCloseTo(1, 6);

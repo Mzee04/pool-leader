@@ -1,15 +1,24 @@
 import "server-only";
 
-import { getClient, type CoinGeckoClient } from "./cg";
-import { discover } from "./econometrics";
+import { CgHttpError, DeadlineError, FeedChangedError, getClient, type Candle, type CoinGeckoClient } from "./cg";
+import { discover, minObsFor, type Identification } from "./econometrics";
 import { whoMovedFirst } from "./events";
 import { describeQuote, selectPools, type RawPool } from "./filters";
 import { buildPanel } from "./panel";
-import { cacheControlFor, samplingFor, windowSeconds } from "./sampling";
+import { cacheControlFor, samplingFor } from "./sampling";
 import { discoveryStatus } from "./status";
 import { TtlCache } from "./ttl-cache";
 import { curatedByMint, dexLabel, isSolanaMint, MIN_ACTIVE_FRAC, MIN_OBS } from "./tokens";
-import type { MapResponse, PoolSummary, Resolution, TokenSummary, VenueResult, WindowId } from "./types";
+import type {
+  IdentificationSummary,
+  MapResponse,
+  PoolSummary,
+  Resolution,
+  TokenSummary,
+  VenueResult,
+  WindowCoverage,
+  WindowId,
+} from "./types";
 
 const NEEDS_TWO =
   "Price discovery needs a race. This mint has fewer than two liquid Solana pools quoted in USD or SOL, each with at least $20k of liquidity and 24h volume. LST and other non-pegged quotes are left out.";
@@ -22,6 +31,81 @@ const SHORT =
 
 const UNSTABLE =
   "The information shares for this window are not a stable number. Try a longer window, where the pools actually trade against each other.";
+
+const UNIDENTIFIED: Record<string, string> = {
+  no_innovations:
+    "At least one pool's price never moved in this window, so there is no price innovation to attribute. Any share would come from numerical regularization, not trades. No leader is named.",
+  no_cointegration:
+    "The pools' spreads do not mean-revert in this window (no law-of-one-price link was detected), so the common efficient price is not identified. No leader is named.",
+  ill_conditioned:
+    "The pools' price innovations are perfectly collinear in this window, so the model cannot tell them apart. No leader is named.",
+  alpha_rank:
+    "Error correction is too weak or degenerate in this window to pin down the common trend, so the information shares are not identified. No leader is named.",
+  weak_error_correction:
+    "Error correction is too weak in this window to normalise the common trend, so the information shares are not identified. No leader is named.",
+  regularization:
+    "The residual covariance could only be factored with heavy regularization, so the shares would reflect the fix-up rather than the data. No leader is named.",
+};
+
+/** Time budget for all upstream reads in one map, under Vercel's 60-second function limit. */
+export const FETCH_BUDGET_MS = 52_000;
+/** Whole-request guard. The route's maxDuration is 60 s. */
+export const MAP_DEADLINE_MS = 57_000;
+
+/**
+ * One shared cutoff for every pool: the open time of the last fully closed bar
+ * before `nowMs`, and the first bar of the requested window.
+ */
+export function analysisBounds(nowMs: number, barSeconds: number, bars: number): { startTs: number; endTs: number } {
+  const nowSec = Math.floor(nowMs / 1000);
+  const endTs = Math.floor(nowSec / barSeconds) * barSeconds - barSeconds;
+  return { startTs: endTs - (bars - 1) * barSeconds, endTs };
+}
+
+function coverageOf(bounds: { startTs: number; endTs: number }, barSeconds: number, ts: number[]): WindowCoverage {
+  const expectedBars = Math.floor((bounds.endTs - bounds.startTs) / barSeconds) + 1;
+  const bars = ts.length;
+  return {
+    requestedStart: bounds.startTs,
+    requestedEnd: bounds.endTs + barSeconds,
+    actualStart: bars ? ts[0]! : bounds.startTs,
+    actualEnd: bars ? ts[bars - 1]! + barSeconds : bounds.startTs,
+    expectedBars,
+    bars,
+    fraction: expectedBars > 0 ? bars / expectedBars : 0,
+  };
+}
+
+function summarize(identification: Identification): IdentificationSummary {
+  return {
+    identified: identification.identified,
+    reason: identification.reason,
+    alphaSingular: identification.alphaSingular,
+    omegaConditionInverse: identification.omegaConditionInverse,
+    trendScale: identification.trendScale,
+    maxRelativeJitter: identification.maxRelativeJitter,
+    spreadAdf: identification.spreadAdf ?? [],
+  };
+}
+
+/** DEX label, extended with quote and address prefix wherever the same DEX appears more than once. */
+export function uniqueLabels(pools: Array<{ dex: string; address: string; quoteSymbol: string }>): string[] {
+  const base = pools.map((pool) => dexLabel(pool.dex));
+  const counts = new Map<string, number>();
+  base.forEach((label) => counts.set(label, (counts.get(label) ?? 0) + 1));
+  const labels = pools.map((pool, index) => {
+    const label = base[index]!;
+    if ((counts.get(label) ?? 0) < 2) return label;
+    return `${label} ${pool.quoteSymbol || "?"} ·${pool.address.slice(0, 4)}`;
+  });
+  // Address prefixes can still collide; widen until unique.
+  const seen = new Map<string, number>();
+  return labels.map((label, index) => {
+    const hits = seen.get(label) ?? 0;
+    seen.set(label, hits + 1);
+    return hits === 0 ? label : `${label}${pools[index]!.address.slice(4, 8)}`;
+  });
+}
 
 const mapCache = new TtlCache<MapResponse>(24);
 const mapInflight = new Map<string, Promise<MapResponse>>();
@@ -73,6 +157,14 @@ function downsample(count: number, maxPoints: number): number[] {
   return indexes;
 }
 
+function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const guard = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new DeadlineError()), ms);
+  });
+  return Promise.race([work, guard]).finally(() => clearTimeout(timer));
+}
+
 export async function buildMap(
   mint: string,
   windowId: WindowId,
@@ -89,7 +181,7 @@ export async function buildMap(
   const pending = mapInflight.get(key);
   if (pending) return pending;
 
-  const task = computeMap(mint, windowId, client)
+  const task = withDeadline(computeMap(mint, windowId, client), MAP_DEADLINE_MS)
     .then((value) => {
       const ttl = sampling.source === "coingecko" ? 15_000 : 60_000;
       mapCache.set(key, value, Date.now() + ttl);
@@ -118,41 +210,49 @@ async function computeMap(
     return gated(token, pools, effective, "needs_two_pools", NEEDS_TWO);
   }
 
-  const span = windowSeconds(windowId);
-  let candles = await Promise.all(
-    selected.pools.map((pool) =>
-      client.getOhlcv({
-        pool: pool.address,
-        mint,
-        timeframe: effective.timeframe,
-        aggregate: effective.aggregate,
-        bars: effective.bars,
-        windowSeconds: span,
-      }),
-    ),
-  );
-  const settled = await client.resolve();
-  const used = samplingFor(settled, windowId);
-  if (used.timeframe !== effective.timeframe || used.aggregate !== effective.aggregate) {
-    candles = await Promise.all(
+  const deadlineAt = client.clock() + FETCH_BUDGET_MS;
+  let used = effective;
+  let bounds = analysisBounds(client.clock(), used.barSeconds, used.bars);
+  let candles: Candle[][] = [];
+  // One source and one resolution per job. If the paid feed fails on any page
+  // the whole panel is re-read from the public feed, never stitched together.
+  for (let attempt = 0; ; attempt++) {
+    const settled = await Promise.allSettled(
       selected.pools.map((pool) =>
         client.getOhlcv({
           pool: pool.address,
           mint,
+          source: used.source,
           timeframe: used.timeframe,
           aggregate: used.aggregate,
-          bars: used.bars,
-          windowSeconds: span,
+          startTs: bounds.startTs,
+          endTs: bounds.endTs,
+          deadlineAt,
         }),
       ),
     );
+    const failures = settled.flatMap((item) => (item.status === "rejected" ? [item.reason as unknown] : []));
+    if (!failures.length) {
+      candles = settled.map((item) => (item.status === "fulfilled" ? item.value : []));
+      break;
+    }
+    const changed = failures.some((error) => error instanceof FeedChangedError);
+    const hard = failures.find((error) => !(error instanceof FeedChangedError));
+    if (hard) throw hard;
+    if (!changed || attempt >= 1) throw new CgHttpError("The data feed changed twice during one analysis. Try again.", 503);
+    const fallback = samplingFor(await client.resolve(), windowId);
+    if (fallback.source === used.source) throw new CgHttpError("The data feed changed during the analysis. Try again.", 503);
+    used = fallback;
+    bounds = analysisBounds(client.clock(), used.barSeconds, used.bars);
   }
 
   const panel = buildPanel(
     candles.map((rows) => rows.map((candle) => ({ ts: candle.ts, close: candle.close, volume: candle.volume }))),
     used.barSeconds,
     MIN_ACTIVE_FRAC,
+    bounds,
   );
+  const coverage = coverageOf(bounds, used.barSeconds, panel.ts);
 
   const keptPools = panel.keep.map((index) => selected.pools[index]!).filter(Boolean);
   const keptSummaries = keptPools.map(toSummary);
@@ -161,7 +261,7 @@ async function computeMap(
     return pool ? [{ ...toSummary(pool), reason: item.reason }] : [];
   });
   if (keptPools.length < 2) {
-    return { ...gated(token, pools, used, "inactive", INACTIVE), omitted };
+    return { ...gated(token, pools, used, "inactive", INACTIVE), omitted, coverage };
   }
 
   const order = panel.keep
@@ -171,13 +271,21 @@ async function computeMap(
   const activity = order.map((item) => panel.activity[item.column]!);
   const orderedPools = order.map((item) => selected.pools[item.poolIndex]!);
 
-  if (logP.length < MIN_OBS) {
-    return { ...gated(token, keptSummaries, used, "short_sample", SHORT), omitted };
+  if (logP.length < Math.max(MIN_OBS, minObsFor(orderedPools.length))) {
+    return { ...gated(token, keptSummaries, used, "short_sample", SHORT), omitted, coverage };
   }
 
   const discovery = discover(logP, used.barSeconds);
+  const identification = summarize(discovery.identification);
+  if (discovery.identification.reason === "short_sample") {
+    return { ...gated(token, keptSummaries, used, "short_sample", SHORT), omitted, coverage, identification };
+  }
+  if (!discovery.identification.identified) {
+    const message = UNIDENTIFIED[discovery.identification.reason ?? ""] ?? UNIDENTIFIED.alpha_rank!;
+    return { ...gated(token, keptSummaries, used, "unidentified", message), omitted, coverage, identification };
+  }
   if (!discovery.stable) {
-    return { ...gated(token, keptSummaries, used, "unstable", UNSTABLE), omitted };
+    return { ...gated(token, keptSummaries, used, "unstable", UNSTABLE), omitted, coverage, identification };
   }
   const n = orderedPools.length;
   const spreads = Array.from({ length: n }, () => new Array<number>(logP.length).fill(0));
@@ -197,12 +305,14 @@ async function computeMap(
     rankOf[item.index] = rank + 1;
   });
 
+  const shortLabels = uniqueLabels(orderedPools.map((pool) => ({ ...pool, quoteSymbol: describeQuote(pool) })));
   const venues: VenueResult[] = orderedPools.map((pool, index) => ({
     dex: pool.dex,
     dexLabel: dexLabel(pool.dex),
     address: pool.address,
     name: pool.name,
     label: `${dexLabel(pool.dex)} · ${pool.name} · ${pool.address.slice(0, 4)}`,
+    shortLabel: shortLabels[index]!,
     liquidityUsd: pool.liquidityUsd,
     volume24hUsd: pool.volume24hUsd,
     activity: activity[index] ?? 0,
@@ -222,7 +332,7 @@ async function computeMap(
     ranked.map((item) => item.index),
   );
 
-  const labels = venues.map((venue) => venue.dexLabel);
+  const labels = venues.map((venue) => venue.shortLabel);
   const lagSeconds = discovery.bestLag.map((row) => row.map((lag) => lag * used.barSeconds));
 
   const replay = whoMovedFirst(logP, 6, used.barSeconds <= 1 ? 8 : 4);
@@ -230,7 +340,11 @@ async function computeMap(
     ts: panel.ts[event.returnIndex + 1] ?? panel.ts[panel.ts.length - 1]!,
     returnBps: event.returnBps,
     leaderIndex: event.leader,
-    leaderLabel: venues[event.leader]?.label ?? "Unknown",
+    leaderIndexes: event.leaders,
+    simultaneous: event.simultaneous,
+    leaderLabel: event.simultaneous
+      ? `Simultaneous: ${event.leaders.map((index) => venues[index]?.shortLabel ?? "?").join(", ")}`
+      : venues[event.leader]?.label ?? "Unknown",
     lagBars: event.lagBars,
     lagSeconds: event.lagBars.map((lag) => (lag === null ? null : lag * used.barSeconds)),
   }));
@@ -247,8 +361,8 @@ async function computeMap(
 
   const caveat =
     used.barSeconds >= 60
-      ? "One-minute bars still mix several venues inside the same candle, so the Cholesky bounds stay wide. A CoinGecko Analyst key unlocks 1-second candles, which is when those bounds collapse."
-      : "One-second (or sub-minute) candles shrink the contemporaneous correlation, so the Hasbrouck lower and upper bounds sit closer together.";
+      ? "One-minute bars mix several venues inside the same candle, so the ordering bounds tend to stay wide. Our working hypothesis is that 1-second candles (CoinGecko Analyst key) narrow them; that is not guaranteed for every token or window."
+      : "Sub-minute candles usually reduce contemporaneous correlation, which can narrow the ordering bounds. Whether they actually narrowed here is shown by the bound width below.";
 
   return {
     gated: false,
@@ -271,6 +385,8 @@ async function computeMap(
       refAddress: orderedPools[0]!.address,
       boundWidth,
       caveat,
+      coverage,
+      identification,
     },
   };
 }

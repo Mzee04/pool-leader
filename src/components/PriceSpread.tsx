@@ -72,7 +72,7 @@ export function PriceSpread({ series, venues }: { series: MapSeries; venues: Ven
         {venues.map((venue, index) => (
           <span key={venue.address} className="inline-flex items-center gap-2 font-mono text-xs text-muted">
             <span className="inline-block h-2 w-2" style={{ background: VENUE_COLORS[index % VENUE_COLORS.length] }} />
-            {venue.dexLabel}
+            {venue.shortLabel}
           </span>
         ))}
       </div>
@@ -82,7 +82,7 @@ export function PriceSpread({ series, venues }: { series: MapSeries; venues: Ven
           {venues.map((venue, index) => (
             <span key={venue.address}>
               {" "}
-              · <span style={{ color: VENUE_COLORS[index % VENUE_COLORS.length] }}>{venue.dexLabel}</span>{" "}
+              · <span style={{ color: VENUE_COLORS[index % VENUE_COLORS.length] }}>{venue.shortLabel}</span>{" "}
               {formatPx(series.prices[index]?.[hover])}
             </span>
           ))}
@@ -119,7 +119,7 @@ export function PriceSpread({ series, venues }: { series: MapSeries; venues: Ven
         <p className="mt-2 font-mono text-xs text-muted">
           Spread vs reference:{" "}
           {venues
-            .map((venue, index) => `${venue.dexLabel} ${series.spreadsBps[index]?.[hover]?.toFixed(1) ?? "—"} bp`)
+            .map((venue, index) => `${venue.shortLabel} ${series.spreadsBps[index]?.[hover]?.toFixed(1) ?? "—"} bp`)
             .join(" · ")}
         </p>
       ) : null}
