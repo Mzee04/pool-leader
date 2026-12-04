@@ -15,6 +15,11 @@ export type BuiltPanel = {
   activity: number[];
   /** T × n, true where the pool printed volume on that bar (false = forward-filled, stale close). */
   traded: boolean[][];
+  /**
+   * T × n, true where the source returned a candle record for that bar. A record with zero volume is a
+   * confirmed idle bar; no record at all is missing data, which may be delayed indexing rather than no trade.
+   */
+  observed: boolean[][];
   dropped: DroppedColumn[];
 };
 
@@ -31,6 +36,7 @@ const EMPTY = (series: unknown[]): BuiltPanel => ({
   keep: [],
   activity: [],
   traded: [],
+  observed: [],
   dropped: series.map((_, index) => ({ index, reason: "no_candles" as const })),
 });
 
@@ -122,6 +128,7 @@ export function buildPanel(
 
     const columns: number[][] = [];
     const tradedColumns: boolean[][] = [];
+    const observedColumns: boolean[][] = [];
     const activity: number[] = [];
     const keep: number[] = [];
     const round: DroppedColumn[] = [];
@@ -162,6 +169,7 @@ export function buildPanel(
       }
       columns.push(closes.map((close) => Math.log(close)));
       tradedColumns.push(volumes.map((volume) => volume > 0));
+      observedColumns.push(ts.map((t) => byTs.has(t)));
       activity.push(active);
       keep.push(index);
     }
@@ -175,6 +183,7 @@ export function buildPanel(
 
     const logP = ts.map((_, t) => columns.map((column) => column[t]!));
     const traded = ts.map((_, t) => tradedColumns.map((column) => column[t]!));
-    return { ts, logP, keep, activity, traded, dropped: dropped.sort((a, b) => a.index - b.index) };
+    const observed = ts.map((_, t) => observedColumns.map((column) => column[t]!));
+    return { ts, logP, keep, activity, traded, observed, dropped: dropped.sort((a, b) => a.index - b.index) };
   }
 }

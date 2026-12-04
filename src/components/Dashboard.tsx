@@ -14,7 +14,8 @@ import { ShareModal } from "@/components/ShareModal";
 import { CURATED_TOKENS, curatedByMint, findCurated, isSolanaMint } from "@/lib/tokens";
 import { isWindowId } from "@/lib/sampling";
 import { exportFileName, mapToCsv } from "@/lib/export";
-import { formatCoverage, formatTs } from "@/lib/format";
+import { formatAgo, formatCoverage, formatTs } from "@/lib/format";
+import { isDemoSnapshot, SNAPSHOT_PATH, type DemoSnapshot } from "@/lib/snapshot";
 import type { MapResponse, PoolsResponse, Resolution, WindowId } from "@/lib/types";
 
 const WINDOWS: WindowId[] = ["1h", "6h", "24h"];
@@ -45,7 +46,8 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
   const [windowId, setWindowId] = useState<WindowId>(isWindowId(initialWindow) ? initialWindow : "6h");
   const [query, setQuery] = useState("");
   const [lookupError, setLookupError] = useState<string | null>(null);
-  const [map, setMap] = useState<MapResponse | null>(null);
+  const [liveMap, setMap] = useState<MapResponse | null>(null);
+  const [snapshot, setSnapshot] = useState<DemoSnapshot | null>(null);
   const [preview, setPreview] = useState<PoolsResponse | null>(null);
   const [resolution, setResolution] = useState<Resolution | null>(null);
   const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
@@ -61,8 +63,15 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
   }, []);
 
   useEffect(() => {
-    setMarkerTs(null);
-  }, [map]);
+    const controller = new AbortController();
+    fetch(SNAPSHOT_PATH, { signal: controller.signal })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((body: unknown) => {
+        if (isDemoSnapshot(body)) setSnapshot(body);
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -115,16 +124,28 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
     return () => controller.abort();
   }, [mint, windowId, attempt]);
 
+  // When the live feed cannot answer (quota, outage, or the activity rule), a saved real run stands in, labelled.
+  const liveFailed = phase === "error" || (phase === "ready" && Boolean(liveMap?.gated));
+  const fromSnapshot = Boolean(liveFailed && snapshot);
+  const map = fromSnapshot && snapshot ? snapshot.map : liveMap;
+  const shown = fromSnapshot ? "ready" : phase;
+
+  useEffect(() => {
+    setMarkerTs(null);
+  }, [map]);
+
   const symbol =
+    (fromSnapshot ? map?.token.symbol : undefined) ??
     (map?.token.mint === mint ? map.token.symbol : undefined) ??
     curatedByMint(mint)?.symbol ??
     (preview?.token.mint === mint ? preview.token.symbol : undefined) ??
     mint.slice(0, 4).toUpperCase();
   const badge = map?.meta?.resolution.label ?? resolution?.label ?? "Resolving feed…";
-  const analyst = (map?.meta?.resolution.source ?? resolution?.source) === "coingecko";
+  const analyst = (liveMap?.meta?.resolution.source ?? resolution?.source) === "coingecko";
 
   const sectionVenues = map?.venues ?? [];
-  const showMap = phase === "ready" && map && !map.gated && map.meta && map.series && map.pairwise && map.events;
+  const showMap = shown === "ready" && map && !map.gated && map.meta && map.series && map.pairwise && map.events;
+  const challengeSnapshot = snapshot?.challenge ? { capturedAt: snapshot.capturedAt, challenge: snapshot.challenge } : null;
   const orderedPreview = useMemo(() => preview?.pools ?? [], [preview]);
 
   return (
@@ -246,7 +267,7 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
           <button
             type="button"
             className="text-muted hover:text-paper disabled:opacity-40"
-            disabled={!showMap || !map}
+            disabled={!showMap || !map || fromSnapshot}
             onClick={() => map && download(exportFileName(map, "csv"), "text/csv", mapToCsv(map))}
           >
             CSV
@@ -254,12 +275,12 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
           <button
             type="button"
             className="text-muted hover:text-paper disabled:opacity-40"
-            disabled={!showMap || !map}
+            disabled={!showMap || !map || fromSnapshot}
             onClick={() => map && download(exportFileName(map, "json"), "application/json", JSON.stringify(map, null, 2))}
           >
             JSON
           </button>
-          <button type="button" className="text-muted hover:text-paper disabled:opacity-40" onClick={() => setShareOpen(true)} disabled={!showMap}>
+          <button type="button" className="text-muted hover:text-paper disabled:opacity-40" onClick={() => setShareOpen(true)} disabled={!showMap || fromSnapshot}>
             Share
           </button>
           <Link href="/methodology" className="text-muted hover:text-paper">
@@ -268,7 +289,7 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
         </div>
       </div>
 
-      {phase === "ready" && map?.meta?.generatedAt ? (
+      {phase === "ready" && !fromSnapshot && map?.meta?.generatedAt ? (
         <p className="mt-3 font-mono text-[11px] text-muted">
           Last analysis {formatTs(Math.floor(map.meta.generatedAt / 1000))} · {ago(now - map.meta.generatedAt)}
           {map.meta.cacheSeconds ? ` · server reuses results for ${map.meta.cacheSeconds}s` : ""}
@@ -314,16 +335,16 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
           </div>
         ) : null}
 
-        {phase === "ready" && map?.gated ? (
+        {phase === "ready" && liveMap?.gated ? (
           <div className="border border-amber/40 bg-panel p-5">
-            <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-amber">{gatedKicker(map.reason)}</p>
-            <p className="mt-2 max-w-2xl font-serif text-3xl leading-tight">{map.message}</p>
-            {map.coverage ? (
-              <p className="mt-3 font-mono text-xs text-muted">{formatCoverage(map.coverage)}. Data by CoinGecko API.</p>
+            <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-amber">{gatedKicker(liveMap.reason)}</p>
+            <p className="mt-2 max-w-2xl font-serif text-3xl leading-tight">{liveMap.message}</p>
+            {liveMap.coverage ? (
+              <p className="mt-3 font-mono text-xs text-muted">{formatCoverage(liveMap.coverage)}. Data by CoinGecko API.</p>
             ) : null}
-            {map.pools.length ? (
+            {liveMap.pools.length ? (
               <ul className="mt-4 space-y-1 font-mono text-sm text-muted">
-                {map.pools.map((pool) => (
+                {liveMap.pools.map((pool) => (
                   <li key={pool.address}>
                     {pool.dexLabel} · {pool.name}
                   </li>
@@ -335,9 +356,38 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
           </div>
         ) : null}
 
+        {fromSnapshot && snapshot ? (
+          <div className="mt-4 border border-amber/50 bg-panel p-4">
+            <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-amber">Saved demo snapshot, not live</p>
+            <p className="mt-2 max-w-3xl text-sm leading-relaxed text-paper/90">
+              The live analysis is not available right now, so this is a saved real run for {snapshot.map.token.symbol} (
+              {snapshot.map.meta?.window ?? "window"}), captured {formatTs(Math.floor(snapshot.capturedAt / 1000))} ({formatAgo(now - snapshot.capturedAt)}).
+              Nothing below is current. Data by CoinGecko API.
+            </p>
+            <button
+              type="button"
+              className="mt-3 border border-paper/20 px-3 py-2 font-mono text-[11px] uppercase tracking-[0.14em] hover:border-acid"
+              onClick={() => setAttempt((current) => current + 1)}
+            >
+              Retry live
+            </button>
+          </div>
+        ) : null}
+
         {showMap && map?.meta && map.series && map.pairwise && map.events ? (
-          <div className="space-y-12">
+          <div className="mt-6 space-y-12">
             <Insight map={map} symbol={symbol} />
+
+            <section id="challenge" className="scroll-mt-6">
+              <SectionKicker kicker="CoinGecko Analyst" title="Resolution Challenge" aside="1s vs 15s vs 60s, same candles" />
+              <ResolutionChallenge
+                mint={fromSnapshot && snapshot ? snapshot.map.token.mint : mint}
+                symbol={symbol}
+                analyst={analyst && !fromSnapshot}
+                snapshot={challengeSnapshot}
+                snapshotOnly={fromSnapshot}
+              />
+            </section>
 
             <section>
               <SectionKicker
@@ -379,7 +429,10 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
                 lagSeconds={map.pairwise.lagSeconds}
                 peakCorr={map.pairwise.peakCorr}
                 weak={map.pairwise.weak}
-                threshold={map.meta.corrThreshold}
+                inverse={map.pairwise.inverse}
+                pairThreshold={map.pairwise.threshold}
+                range={map.meta.corrThresholdRange}
+                draws={map.meta.nullDraws}
               />
             </section>
 
@@ -406,15 +459,11 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
               />
             </section>
 
-            <section>
-              <SectionKicker kicker="CoinGecko Analyst" title="Resolution Challenge" aside="1s vs 15s vs 60s, same candles" />
-              <ResolutionChallenge mint={mint} symbol={symbol} analyst={analyst} />
-            </section>
           </div>
         ) : null}
       </section>
 
-      {showMap && map ? (
+      {showMap && map && !fromSnapshot ? (
         <ShareModal
           open={shareOpen}
           onClose={() => setShareOpen(false)}

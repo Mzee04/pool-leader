@@ -1,5 +1,5 @@
 import { formatShare } from "@/lib/format";
-import { buildInsight, formatMultiple } from "@/lib/insight";
+import { buildInsight, liquidityComparisonText, rankAgreementText } from "@/lib/insight";
 import type { MapResponse } from "@/lib/types";
 
 function Stat({ label, value, sub, tone = "paper" }: { label: string; value: string; sub?: string; tone?: "paper" | "acid" | "amber" }) {
@@ -54,12 +54,8 @@ export function Insight({ map, symbol }: { map: MapResponse; symbol: string }) {
         />
         <Stat
           label="Liquidity vs discovery"
-          value={`${insight.rankAgreement.same}/${insight.rankAgreement.total}`}
-          sub={
-            insight.deepest.multiple !== null
-              ? `pools ranked as liquidity predicts · deepest pool is ${formatMultiple(insight.deepest.multiple)} the #1 by liquidity`
-              : "pools ranked as liquidity predicts"
-          }
+          value={`${insight.rankAgreement.same} of ${insight.rankAgreement.total}`}
+          sub={`${rankAgreementText(insight.rankAgreement)} ${liquidityComparisonText(insight)}`}
         />
         <Stat
           label="Model checks"

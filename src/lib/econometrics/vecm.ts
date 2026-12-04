@@ -4,6 +4,8 @@ export type VecmFit = {
   alpha: Mat;
   gamma: Mat[];
   omega: Mat;
+  /** Residual rows the fit used. */
+  rows: number;
 };
 
 /**
@@ -13,12 +15,17 @@ export type VecmFit = {
  *
  * No intercept. Indexing matches proto/leadlag.py `vecm_fit`.
  * `alpha` is n×(n−1). Each `gamma[j]` is n×n in equation-row, regressor-column form.
+ *
+ * `startAt` is the first differenced row used as a dependent observation (default `p`,
+ * the whole usable sample). Passing the longest candidate lag fits every candidate on
+ * the same rows, which is what an information criterion needs to be comparable.
  */
-export function vecmFit(logP: Mat, p: number): VecmFit {
+export function vecmFit(logP: Mat, p: number, startAt: number = p): VecmFit {
   const T = logP.length;
   const n = logP[0]?.length ?? 0;
   if (n < 2) throw new Error("VECM needs at least two price series");
   if (p < 1) throw new Error("VECM lag must be at least 1");
+  if (startAt < p) throw new Error("The estimation sample cannot start before the longest lag");
 
   const dP: Mat = [];
   for (let t = 0; t < T - 1; t++) {
@@ -35,17 +42,17 @@ export function vecmFit(logP: Mat, p: number): VecmFit {
   }
 
   const k = n - 1;
-  const rows = T - 1 - p;
+  const rows = T - 1 - startAt;
   const cols = k + p * n;
   if (rows <= cols) throw new Error("Not enough observations for this VECM lag");
 
   const X: Mat = Array.from({ length: rows }, () => new Array(cols).fill(0));
   const Y: Mat = Array.from({ length: rows }, () => new Array(n).fill(0));
   for (let i = 0; i < rows; i++) {
-    for (let c = 0; c < n; c++) Y[i][c] = dP[p + i][c];
-    for (let c = 0; c < k; c++) X[i][c] = spreads[p + i][c];
+    for (let c = 0; c < n; c++) Y[i][c] = dP[startAt + i][c];
+    for (let c = 0; c < k; c++) X[i][c] = spreads[startAt + i][c];
     for (let j = 1; j <= p; j++) {
-      const src = dP[p - j + i];
+      const src = dP[startAt - j + i];
       const base = k + (j - 1) * n;
       for (let c = 0; c < n; c++) X[i][base + c] = src[c];
     }
@@ -79,7 +86,7 @@ export function vecmFit(logP: Mat, p: number): VecmFit {
     for (let b = 0; b < n; b++) omega[a][b] /= rows;
   }
 
-  return { alpha, gamma, omega };
+  return { alpha, gamma, omega, rows };
 }
 
 export function aicOf(omega: Mat, p: number, n: number, rows: number): number {

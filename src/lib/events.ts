@@ -22,9 +22,10 @@ export type ReplayEvent = {
   /**
    * Per venue: `crossed` cleared the threshold in the window; `below_threshold` printed at least one trade
    * in the window but never cleared it; `no_trade` printed nothing in the window (forward-filled).
+   * `missing_data` has no traded bar and at least one bar with no source record, so no-trade is not confirmed.
    * Without a traded mask, every non-crossing venue is `below_threshold`.
    */
-  states: Array<"crossed" | "below_threshold" | "no_trade">;
+  states: Array<"crossed" | "below_threshold" | "no_trade" | "missing_data">;
 };
 
 /** Share of the trigger jump a venue's own same-direction bar return must reach to count as "moved". */
@@ -41,6 +42,7 @@ export function whoMovedFirst(
   topN = 6,
   windowBars = 6,
   traded?: boolean[][],
+  observed?: boolean[][],
 ): ReplayEvent[] {
   const T = logP.length;
   const n = logP[0]?.length ?? 0;
@@ -110,10 +112,12 @@ export function whoMovedFirst(
         if (value !== null) return "crossed" as const;
         if (!traded) return "below_threshold" as const;
         // Return t ends at price index t + 1, so the window's bars are price indexes from+1..to+1.
+        let missing = false;
         for (let p = fromPrice + 1; p <= toPrice; p++) {
           if (traded[p]?.[venue]) return "below_threshold" as const;
+          if (observed && observed[p]?.[venue] === false) missing = true;
         }
-        return "no_trade" as const;
+        return missing ? ("missing_data" as const) : ("no_trade" as const);
       });
       return {
         returnIndex: index,

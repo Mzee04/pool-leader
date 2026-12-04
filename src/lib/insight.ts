@@ -18,6 +18,20 @@ export type Insight = {
 /** Liquidity multiple worth calling out in the headline. */
 export const NOTABLE_MULTIPLE = 2;
 
+/** "PumpSwap has 438× the liquidity of Raydium CLMM, the highest-ranked price-discovery pool." */
+export function liquidityComparisonText(insight: Insight): string {
+  if (insight.deepest.multiple === null) {
+    return `${insight.deepest.label} is both the deepest pool and the highest-ranked price-discovery pool.`;
+  }
+  return `${insight.deepest.label} has ${formatMultiple(insight.deepest.multiple)} the liquidity of ${insight.leader.label}, the highest-ranked price-discovery pool.`;
+}
+
+/** "0 of 5 pools have matching liquidity and information-share ranks." Exact rank agreement, not a predictive test. */
+export function rankAgreementText(agreement: { same: number; total: number }): string {
+  const verb = agreement.total === 1 ? "pool has" : "pools have";
+  return `${agreement.same} of ${agreement.total} ${verb} matching liquidity and information-share ranks.`;
+}
+
 export function formatMultiple(value: number): string {
   if (!Number.isFinite(value)) return "—";
   if (value >= 10) return `${Math.round(value)}×`;

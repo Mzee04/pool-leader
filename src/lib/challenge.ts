@@ -74,7 +74,7 @@ export function analyseLevel(
   if (logP.length < Math.max(MIN_OBS, minObsFor(pools.length))) {
     return { ...base, nObs: logP.length, ok: false, reason: `Only ${logP.length} bars, too few to estimate the model.` };
   }
-  const discovery = discover(logP, barSeconds);
+  const discovery = discover(logP, barSeconds, { nullDraws: 0 });
   if (!discovery.identification.identified) {
     return {
       ...base,
@@ -141,15 +141,19 @@ export function cachedChallenge(mint: string, windowId: ChallengeWindow): Challe
   return cache.get(`${mint}:${windowId}`, Date.now());
 }
 
+/** A fresh run is not allowed to recompute a result younger than this: nothing new could have finished. */
+export const FRESH_MIN_AGE_MS = 60_000;
+
 export async function runChallenge(
   mint: string,
   windowId: ChallengeWindow,
   client: CoinGeckoClient = getClient(),
+  options: { fresh?: boolean } = {},
 ): Promise<ChallengeResponse> {
   if (!isSolanaMint(mint)) throw new Error("Token must be a Solana mint address.");
   const key = `${mint}:${windowId}`;
   const hit = cache.get(key, Date.now());
-  if (hit) return hit;
+  if (hit && (!options.fresh || (hit.available && Date.now() - hit.generatedAt < FRESH_MIN_AGE_MS))) return hit;
   const pending = inflight.get(key);
   if (pending) return pending;
   const task = computeChallenge(mint, windowId, client)
@@ -162,7 +166,7 @@ export async function runChallenge(
   return task;
 }
 
-async function computeChallenge(mint: string, windowId: ChallengeWindow, client: CoinGeckoClient): Promise<ChallengeResponse> {
+export async function computeChallenge(mint: string, windowId: ChallengeWindow, client: CoinGeckoClient): Promise<ChallengeResponse> {
   const resolution = await client.resolve();
   if (!client.hasKey() || resolution.source !== "coingecko") {
     return {

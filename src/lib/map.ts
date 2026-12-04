@@ -1,7 +1,7 @@
 import "server-only";
 
 import { CgHttpError, DeadlineError, FeedChangedError, getClient, type Candle, type CoinGeckoClient } from "./cg";
-import { corrThreshold, modelChecks, staleShare, subsampleStability, weakPairs } from "./diagnostics";
+import { barShares, inversePairs, modelChecks, subsampleStability, thresholdRange, weakPairs } from "./diagnostics";
 import { discover, minObsFor, type Identification } from "./econometrics";
 import { whoMovedFirst } from "./events";
 import { describeQuote, selectPools, type RawPool } from "./filters";
@@ -275,6 +275,7 @@ async function computeMap(
   const logP = panel.logP.map((row) => order.map((item) => row[item.column]!));
   const activity = order.map((item) => panel.activity[item.column]!);
   const traded = panel.traded.map((row) => order.map((item) => row[item.column] ?? false));
+  const observed = panel.observed.map((row) => order.map((item) => row[item.column] ?? false));
   const orderedPools = order.map((item) => selected.pools[item.poolIndex]!);
 
   if (logP.length < Math.max(MIN_OBS, minObsFor(orderedPools.length))) {
@@ -342,7 +343,7 @@ async function computeMap(
   const labels = venues.map((venue) => venue.shortLabel);
   const lagSeconds = discovery.bestLag.map((row) => row.map((lag) => lag * used.barSeconds));
 
-  const replay = whoMovedFirst(logP, 6, used.barSeconds <= 1 ? 8 : 4, traded);
+  const replay = whoMovedFirst(logP, 6, used.barSeconds <= 1 ? 8 : 4, traded, observed);
   const events = replay.map((event) => ({
     ts: panel.ts[event.returnIndex + 1] ?? panel.ts[panel.ts.length - 1]!,
     returnBps: event.returnBps,
@@ -376,8 +377,10 @@ async function computeMap(
       ? "One-minute bars mix several venues inside the same candle, so the ordering bounds tend to stay wide. Our working hypothesis is that 1-second candles (CoinGecko Analyst key) narrow them; that is not guaranteed for every token or window."
       : "Sub-minute candles usually reduce contemporaneous correlation, which can narrow the ordering bounds. Whether they actually narrowed here is shown by the bound width below.";
 
-  const threshold = corrThreshold(discovery.sampleSize);
-  const stability = subsampleStability(logP, used.barSeconds, 3);
+  const weak = weakPairs(discovery.peakCorr, discovery.nullThreshold);
+  const range = thresholdRange(discovery.nullThreshold);
+  const shares = barShares(traded, observed);
+  const stability = subsampleStability(logP, used.barSeconds, 3, panel.ts);
   const checks = modelChecks({
     identification,
     ggReliable: discovery.ggReliable,
@@ -401,7 +404,9 @@ async function computeMap(
       lagBars: discovery.bestLag,
       lagSeconds,
       peakCorr: discovery.peakCorr,
-      weak: weakPairs(discovery.peakCorr, threshold),
+      weak,
+      inverse: inversePairs(discovery.peakCorr, weak),
+      threshold: discovery.nullThreshold,
     },
     series,
     events,
@@ -409,8 +414,14 @@ async function computeMap(
       resolution: used,
       generatedAt: client.clock(),
       cacheSeconds: mapTtlMs(used.source) / 1000,
-      staleShare: staleShare(traded),
-      corrThreshold: threshold,
+      staleShare: shares.zeroVolume + shares.missing,
+      tradedShare: shares.traded,
+      zeroVolumeShare: shares.zeroVolume,
+      missingShare: shares.missing,
+      nullDraws: discovery.nullDraws,
+      corrThreshold: range ? (range.min + range.max) / 2 : undefined,
+      corrThresholdRange: range ?? undefined,
+      lagSelection: discovery.lagSelection,
       stability,
       checks,
       window: windowId,

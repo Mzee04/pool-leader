@@ -64,8 +64,10 @@ export function samplingFor(resolution: Resolution, windowId: WindowId): Resolut
 }
 
 export function cacheControlFor(source: Resolution["source"]): string {
-  const fresh = source === "coingecko" ? 10 : 60;
-  return `public, s-maxage=${fresh}, stale-while-revalidate=${fresh * 5}`;
+  // The edge cache is shared by every visitor and instance, so a longer TTL is the cheapest shared quota guard.
+  // Analyst: 30s matches the server-side result cache; public feed: 60s.
+  const fresh = source === "coingecko" ? 30 : 60;
+  return `public, s-maxage=${fresh}, stale-while-revalidate=${source === "coingecko" ? 120 : 300}`;
 }
 
 /**
