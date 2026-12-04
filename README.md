@@ -83,7 +83,7 @@ The econometrics are a TypeScript port of `proto/leadlag.py`. `npm test` checks 
 - `GET /api/pools?token=<mint>` — filtered pools, or a clean “needs two pools” gate.
 - `GET /api/map?token=<mint>&window=1h|6h|24h&res=auto` — shares, heatmap, tape, and event replay.
 - `GET /api/challenge?token=<mint>` — Resolution Challenge: 1 s vs 15 s vs 60 s on the last hour, same pools and candles (Analyst key only).
-- `GET /api/og?token=<mint>&window=6h` — share card (Open Graph image).
+- `GET /api/og?token=<mint>&window=6h` — share card (Open Graph image). The share dialog adds `card` and `sig` (the card for the result on the page, HMAC-signed with a server secret derived from `SHARE_CARD_SECRET` or the Analyst key), so the PNG is drawn from the exact numbers the page shows; without them the route builds the card from the cached analysis.
 
 ## On the page
 

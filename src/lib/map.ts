@@ -9,6 +9,8 @@ import { buildPanel } from "./panel";
 import { cacheControlFor, samplingFor } from "./sampling";
 import { discoveryStatus, normalizeBounds } from "./status";
 import { poolDisplayNames } from "./pool-labels";
+import { buildShareCard } from "./card";
+import { cardQuery } from "./card-sign";
 import { SCHEMA_VERSION } from "./schema";
 import { TtlCache } from "./ttl-cache";
 import { curatedByMint, dexLabel, isSolanaMint, MIN_ACTIVE_FRAC, MIN_OBS } from "./tokens";
@@ -410,7 +412,7 @@ async function computeMap(
     stability,
   });
 
-  return {
+  const response: MapResponse = {
     schemaVersion: SCHEMA_VERSION,
     gated: false,
     token,
@@ -458,6 +460,9 @@ async function computeMap(
       identification,
     },
   };
+  const card = buildShareCard(response, token.symbol);
+  response.share = { card, query: cardQuery(card) };
+  return response;
 }
 
 export async function listPools(mint: string, client: CoinGeckoClient = getClient()): Promise<{

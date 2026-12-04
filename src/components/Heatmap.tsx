@@ -1,4 +1,6 @@
+import { Tip } from "@/components/Tip";
 import { formatLag, formatSigned } from "@/lib/format";
+import { heatmapTip } from "@/lib/tooltips";
 import type { VenueResult } from "@/lib/types";
 
 export function Heatmap({
@@ -67,21 +69,21 @@ export function Heatmap({
                 const isWeak = Boolean(weak?.[row]?.[col]);
                 const isInverse = Boolean(inverse?.[row]?.[col]);
                 const limit = pairThreshold?.[row]?.[col];
-                const corrText = corr === undefined ? "" : `, peak correlation ${corr.toFixed(2)}`;
                 return (
                   <td key={other.address} className="p-1">
-                    <div
+                    <Tip
+                      as="div"
                       className="flex min-h-14 flex-col items-center justify-center px-1 py-2 font-mono text-xs"
                       style={{ background: same ? "transparent" : isWeak || isInverse ? "rgba(231,225,209,0.03)" : color(score) }}
-                      title={
-                        same
-                          ? venue.shortLabel
-                          : isWeak
-                            ? `${venue.shortLabel} vs ${other.shortLabel}: correlation too weak to report a lag${corrText} (this pair needs |ρ| ≥ ${limit?.toFixed(3) ?? "—"}), score ${formatSigned(score, 3)}`
-                            : isInverse
-                              ? `${venue.shortLabel} vs ${other.shortLabel}: opposite-direction moves at lag ${formatLag(lag)}${corrText}. Negative correlation is a bounce or reversal, not one pool following the other, so no lead is read from it.`
-                              : `${venue.shortLabel} vs ${other.shortLabel}: same-direction following at lag ${formatLag(lag)}${corrText}, score ${formatSigned(score, 3)}`
-                      }
+                      text={heatmapTip({
+                        row: venue.shortLabel,
+                        col: other.shortLabel,
+                        kind: same ? "self" : isWeak ? "weak" : isInverse ? "inverse" : "lead",
+                        lag,
+                        score,
+                        corr,
+                        limit,
+                      })}
                     >
                       {same ? (
                         <span className="text-muted">·</span>
@@ -104,7 +106,7 @@ export function Heatmap({
                           </span>
                         </>
                       )}
-                    </div>
+                    </Tip>
                   </td>
                 );
               })}

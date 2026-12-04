@@ -2,8 +2,7 @@
 
 import { useEffect, useId, useState } from "react";
 
-import { formatShare, formatTs } from "@/lib/format";
-import type { MapMeta, VenueResult } from "@/lib/types";
+import { cardShare, type ShareCard } from "@/lib/card";
 
 export function ShareModal({
   open,
@@ -11,18 +10,17 @@ export function ShareModal({
   mint,
   windowId,
   symbol,
-  venues,
+  share,
   status,
-  meta,
 }: {
   open: boolean;
   onClose: () => void;
   mint: string;
   windowId: string;
   symbol: string;
-  venues: VenueResult[];
+  /** The card for the result on the page, and the signed query that makes the PNG draw the same one. */
+  share: { card: ShareCard; query: string };
   status?: "leader" | "contested";
-  meta?: MapMeta;
 }) {
   const titleId = useId();
   const [copied, setCopied] = useState(false);
@@ -43,8 +41,8 @@ export function ShareModal({
 
   if (!open) return null;
   const pageUrl = `${origin}/?token=${mint}&window=${windowId}`;
-  const imageUrl = `${origin}/api/og?token=${mint}&window=${windowId}`;
-  const ranked = venues.slice().sort((a, b) => a.rank - b.rank).slice(0, 4);
+  const imageUrl = `${origin}/api/og?token=${mint}&window=${windowId}&${share.query}`;
+  const { card } = share;
 
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center p-4 sm:items-center" role="presentation">
@@ -70,26 +68,29 @@ export function ShareModal({
         </p>
         <div className="mt-4 border border-paper/10 bg-panel p-4">
           <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-acid">Pool Leader</p>
-          <p className="mt-2 font-serif text-4xl">{symbol}</p>
+          <p className="mt-2 font-serif text-4xl">{card.symbol}</p>
           <ul className="mt-3 space-y-1 font-mono text-sm">
-            {ranked.map((venue) => (
-              <li key={venue.address} className="flex justify-between gap-4">
+            {card.rows.map((row) => (
+              <li key={`${row.rank}-${row.label}`} className="flex justify-between gap-4">
                 <span>
-                  {String(venue.rank).padStart(2, "0")} {venue.shortLabel}
+                  {String(row.rank).padStart(2, "0")} {row.label}
                 </span>
-                <span className="text-acid">{formatShare(venue.isMid)}</span>
+                <span className="text-acid">{cardShare(row.share)}</span>
               </li>
             ))}
+            {card.more ? (
+              <li className="flex justify-between gap-4 text-muted">
+                <span>+{card.more.count} more</span>
+                <span>{cardShare(card.more.share)}</span>
+              </li>
+            ) : null}
           </ul>
-          {meta ? (
-            <p className="mt-4 font-mono text-[11px] text-muted">
-              {meta.window.toUpperCase()} · {meta.resolution.label} · {meta.nObs.toLocaleString("en-US")} bars · VECM lag {meta.lags} ·{" "}
-              {meta.nPerms} orderings · {formatTs(meta.coverage.actualStart)} → {formatTs(meta.coverage.actualEnd)}
-            </p>
-          ) : null}
+          <p className="mt-4 font-mono text-[11px] text-muted">
+            {card.resolution} · {card.params}
+          </p>
           <p className="mt-2 text-xs text-muted">Data by CoinGecko API</p>
         </div>
-        {/* The image hits /api/og, which recomputes from the cached map. */}
+        {/* The PNG is drawn from the same signed card as the preview above. */}
         <img src={imageUrl} alt={`${symbol} price-discovery card`} className="mt-4 w-full border border-paper/10" />
         <div className="mt-4 flex flex-wrap gap-2">
           <button

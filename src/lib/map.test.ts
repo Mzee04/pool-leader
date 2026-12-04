@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { CoinGeckoClient, DeadlineError, FeedChangedError, MAX_BARS_PER_POOL, PAGE_LIMIT } from "./cg";
 import { mulberry32 } from "./econometrics/linalg";
 import { fakeFeed, type FakePool } from "./feed.fixture";
+import { formatCardTime } from "./card";
+import { readCardQuery } from "./card-sign";
 import { analysisBounds, buildMap, uniqueLabels } from "./map";
 import { SCHEMA_VERSION } from "./schema";
 import { samplingFor } from "./sampling";
@@ -314,5 +316,29 @@ describe("mint validation and labels", () => {
     expect(new Set(labels).size).toBe(4);
     expect(labels[2]).toBe("Orca");
     expect(labels[0]).toContain("Meteora USDC");
+  });
+});
+
+describe("the share card is built from the result it is returned with", () => {
+  it("lists every pool, matches the venues exactly, and carries a signed query the PNG route accepts", async () => {
+    const price = market(60, 5);
+    const pools: FakePool[] = [
+      { address: address("Qa"), dex: "orca", price: price(0) },
+      { address: address("Qb"), dex: "raydium", price: price(1) },
+      { address: address("Qc"), dex: "meteora", price: price(2) },
+      { address: address("Qd"), dex: "zerofi", price: price(3) },
+    ];
+    const feed = fakeFeed({ mint: JUP, pools, nowSec: () => NOW, honourLimit: true });
+    const map = await buildMap(JUP, "6h", client(feed.fetchImpl));
+    expect(map.reason).toBeUndefined();
+    expect(map.gated).toBe(false);
+    const { card, query } = map.share!;
+    const ordered = map.venues.slice().sort((a, b) => a.rank - b.rank);
+    expect(card.rows).toHaveLength(ordered.length);
+    expect(card.rows.map((row) => [row.label, row.share])).toEqual(ordered.map((venue) => [venue.shortLabel, venue.isMid]));
+    expect(card.rows.reduce((sum, row) => sum + row.share, 0) + (card.more?.share ?? 0)).toBeCloseTo(1, 6);
+    const params = new URLSearchParams(query);
+    expect(readCardQuery(params.get("card"), params.get("sig"))).toEqual(card);
+    expect(card.params).toContain(formatCardTime(map.meta!.coverage.actualEnd));
   });
 });

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { isCurrentSchema, SCHEMA_VERSION } from "@/lib/schema";
-import { dedupeLabels, formatAgo, formatShare, formatTs, formatTsWat } from "@/lib/format";
+import { challengeWindowNote, dedupeLabels, formatAgo, formatShare, formatTs, formatTsWat } from "@/lib/format";
 import type { ChallengeLevel, ChallengeResponse } from "@/lib/challenge-types";
 
 function LevelColumn({ level, highlight }: { level: ChallengeLevel; highlight: boolean }) {
@@ -90,7 +90,10 @@ export function ResolutionChallenge({
   analyst,
   snapshot,
   snapshotOnly = false,
+  windowId = "1h",
 }: {
+  /** The page's selected window; the challenge ignores it and says so. */
+  windowId?: string;
   mint: string;
   symbol: string;
   analyst: boolean;
@@ -188,6 +191,11 @@ export function ResolutionChallenge({
             </button>
           ) : null}
         </div>
+      ) : null}
+      {!snapshotOnly && challengeWindowNote(windowId) ? (
+        <p className="mt-2 font-mono text-[11px] text-amber" data-testid="challenge-window-note">
+          {challengeWindowNote(windowId)}
+        </p>
       ) : null}
       {!snapshotOnly ? (
         <p className="mt-2 font-mono text-[11px] text-muted">

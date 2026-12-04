@@ -187,6 +187,8 @@ export type MapMeta = {
 export type MapResponse = {
   /** Payload schema; the client rejects any other value. See schema.ts. */
   schemaVersion?: number;
+  /** The share card for this exact result, and the signed query that makes /api/og draw it (see card.ts). */
+  share?: { card: import("./card").ShareCard; query: string };
   gated: boolean;
   reason?: "needs_two_pools" | "inactive" | "short_sample" | "unstable" | "unidentified";
   message?: string;

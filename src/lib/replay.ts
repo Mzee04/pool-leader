@@ -26,3 +26,12 @@ export function venueStateAt(
   if (finalState === "no_trade" || finalState === "missing_data") return finalState;
   return "below_threshold";
 }
+
+/**
+ * Replay step for a play started at `baseStep` after `elapsedMs`. The step comes from the clock, not from
+ * counting timer callbacks, so a late or doubled callback can never show one step twice or skip one.
+ */
+export function stepAt(baseStep: number, elapsedMs: number, stepMs: number, lastStep: number): number {
+  if (!(stepMs > 0)) return Math.min(lastStep, baseStep);
+  return Math.min(lastStep, baseStep + Math.max(0, Math.floor(elapsedMs / stepMs)));
+}
