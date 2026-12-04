@@ -9,7 +9,26 @@ export type ReplayEvent = {
   /** True when two or more venues moved on the same bar, so the bar size cannot order them. */
   simultaneous: boolean;
   lagBars: Array<number | null>;
+  /** Detection threshold in bp (40% of the trigger jump, signed in `direction`). */
+  thresholdBps: number;
+  /** +1 for an up-move, −1 for a down-move. */
+  direction: 1 | -1;
+  /** First price index of the replay window (inclusive). Price index = return index + 1 for the bar's close. */
+  fromPrice: number;
+  /** Last price index of the replay window (inclusive). */
+  toPrice: number;
+  /** Per venue, cumulative move in bp from `fromPrice` at each price index of the window. */
+  path: number[][];
+  /**
+   * Per venue: `crossed` cleared the threshold in the window; `below_threshold` printed at least one trade
+   * in the window but never cleared it; `no_trade` printed nothing in the window (forward-filled).
+   * Without a traded mask, every non-crossing venue is `below_threshold`.
+   */
+  states: Array<"crossed" | "below_threshold" | "no_trade">;
 };
+
+/** Share of the trigger jump a venue's own same-direction bar return must reach to count as "moved". */
+export const MOVE_THRESHOLD_FRACTION = 0.4;
 
 /**
  * Largest absolute venue returns, clustered so one jump is one event.
@@ -17,7 +36,12 @@ export type ReplayEvent = {
  * 40% of the trigger jump. The earliest of those bars repriced first; when
  * several venues share that bar the order is unresolved at this resolution.
  */
-export function whoMovedFirst(logP: number[][], topN = 6, windowBars = 6): ReplayEvent[] {
+export function whoMovedFirst(
+  logP: number[][],
+  topN = 6,
+  windowBars = 6,
+  traded?: boolean[][],
+): ReplayEvent[] {
   const T = logP.length;
   const n = logP[0]?.length ?? 0;
   if (T < 3 || n < 2) return [];
@@ -55,8 +79,8 @@ export function whoMovedFirst(logP: number[][], topN = 6, windowBars = 6): Repla
           trigger = i;
         }
       }
-      const direction = Math.sign(row[trigger] ?? 0) || 1;
-      const threshold = triggerAbs * 0.4;
+      const direction: 1 | -1 = (row[trigger] ?? 0) < 0 ? -1 : 1;
+      const threshold = triggerAbs * MOVE_THRESHOLD_FRACTION;
       const from = Math.max(0, index - windowBars);
       const to = Math.min(returns.length - 1, index + windowBars);
       const passage = new Array<number | null>(n).fill(null);
@@ -74,6 +98,23 @@ export function whoMovedFirst(logP: number[][], topN = 6, windowBars = 6): Repla
       const leaders = hits.length
         ? passage.flatMap((value, venue) => (value === first ? [venue] : []))
         : [trigger];
+      const fromPrice = from;
+      const toPrice = to + 1;
+      const path = Array.from({ length: n }, (_, venue) => {
+        const base = logP[fromPrice]![venue]!;
+        const out: number[] = [];
+        for (let p = fromPrice; p <= toPrice; p++) out.push((logP[p]![venue]! - base) * 1e4);
+        return out;
+      });
+      const states = passage.map((value, venue) => {
+        if (value !== null) return "crossed" as const;
+        if (!traded) return "below_threshold" as const;
+        // Return t ends at price index t + 1, so the window's bars are price indexes from+1..to+1.
+        for (let p = fromPrice + 1; p <= toPrice; p++) {
+          if (traded[p]?.[venue]) return "below_threshold" as const;
+        }
+        return "no_trade" as const;
+      });
       return {
         returnIndex: index,
         returnBps: (row[trigger] ?? 0) * 1e4,
@@ -81,6 +122,12 @@ export function whoMovedFirst(logP: number[][], topN = 6, windowBars = 6): Repla
         leaders,
         simultaneous: leaders.length > 1,
         lagBars: passage.map((value) => (value === null ? null : value - first)),
+        thresholdBps: threshold * 1e4,
+        direction,
+        fromPrice,
+        toPrice,
+        path,
+        states,
       };
     });
 }

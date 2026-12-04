@@ -54,6 +54,8 @@ export type VenueResult = {
   leadScore: number;
   meanAbsSpreadBps: number;
   rank: number;
+  /** Quote side of the pool as described by the filters (e.g. SOL, USDC). */
+  quoteSymbol?: string;
 };
 
 export type MoveEvent = {
@@ -68,6 +70,15 @@ export type MoveEvent = {
   leaderLabel: string;
   lagBars: Array<number | null>;
   lagSeconds: Array<number | null>;
+  /** Detection threshold, bp: a venue "moved" on the first bar whose same-direction return reached this. */
+  thresholdBps?: number;
+  direction?: 1 | -1;
+  /** Bar-close timestamps of the replay window (unix seconds), aligned with `path` columns. */
+  windowTs?: number[];
+  /** Per venue, cumulative move in bp from the first bar of the replay window. */
+  path?: number[][];
+  /** Per venue: cleared the threshold, traded but stayed below it, or printed nothing in the window. */
+  states?: Array<"crossed" | "below_threshold" | "no_trade">;
 };
 
 export type MapSeries = {
@@ -101,8 +112,40 @@ export type IdentificationSummary = {
   spreadAdf: number[];
 };
 
+export type SubsampleStability = {
+  /** Contiguous sub-windows the sample was cut into. */
+  blocks: number;
+  barsPerBlock: number;
+  /** Sub-windows where the model was identified and stable. */
+  identified: number;
+  /** Per venue (column order of `venues`), normalized IS midpoint in each identified block. */
+  mids: number[][];
+  /** Per venue: min, max, and standard deviation of the block midpoints. Null when fewer than two blocks identified. */
+  spread: Array<{ min: number; max: number; sd: number }> | null;
+  /** Per identified block, the venue index ranked first. */
+  leaders: number[];
+};
+
+export type ModelCheck = {
+  id: string;
+  label: string;
+  value: string;
+  pass: boolean;
+  note: string;
+};
+
 export type MapMeta = {
   resolution: Resolution;
+  /** Server time the analysis finished, unix ms. */
+  generatedAt?: number;
+  /** Seconds the server caches this analysis before recomputing. */
+  cacheSeconds?: number;
+  /** Fraction of pool-bars in the panel with no trade (close carried forward). */
+  staleShare?: number;
+  /** Minimum |peak cross-correlation| for a lag to be reported. */
+  corrThreshold?: number;
+  stability?: SubsampleStability;
+  checks?: ModelCheck[];
   window: WindowId;
   nObs: number;
   lags: number;
@@ -133,6 +176,10 @@ export type MapResponse = {
     ll: number[][];
     lagBars: number[][];
     lagSeconds: number[][];
+    /** Signed correlation at the reported lag. */
+    peakCorr?: number[][];
+    /** True where |peakCorr| is below `meta.corrThreshold`, so the lag is not reported. */
+    weak?: boolean[][];
   };
   series?: MapSeries;
   events?: MoveEvent[];

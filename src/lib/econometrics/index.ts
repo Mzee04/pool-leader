@@ -55,6 +55,8 @@ function unidentified(n: number, identification: Identification): Discovery {
     identification,
     ll: Array.from({ length: n }, zeros),
     bestLag: Array.from({ length: n }, zeros),
+    peakCorr: Array.from({ length: n }, zeros),
+    sampleSize: 0,
     score: zeros(),
   } as Discovery;
 }

@@ -3,17 +3,42 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 
+import { Diagnostics } from "@/components/Diagnostics";
 import { EventReplay } from "@/components/EventReplay";
+import { Insight } from "@/components/Insight";
+import { ResolutionChallenge } from "@/components/ResolutionChallenge";
 import { Heatmap } from "@/components/Heatmap";
 import { PriceSpread } from "@/components/PriceSpread";
 import { Scoreboard } from "@/components/Scoreboard";
 import { ShareModal } from "@/components/ShareModal";
-import { CURATED_TOKENS, curatedByMint, isSolanaMint } from "@/lib/tokens";
+import { CURATED_TOKENS, curatedByMint, findCurated, isSolanaMint } from "@/lib/tokens";
 import { isWindowId } from "@/lib/sampling";
-import { formatCoverage } from "@/lib/format";
+import { exportFileName, mapToCsv } from "@/lib/export";
+import { formatCoverage, formatTs } from "@/lib/format";
 import type { MapResponse, PoolsResponse, Resolution, WindowId } from "@/lib/types";
 
 const WINDOWS: WindowId[] = ["1h", "6h", "24h"];
+/** An analysis older than this on screen is labelled stale. */
+const STALE_AFTER_MS = 10 * 60_000;
+
+function download(name: string, type: string, body: string) {
+  const url = URL.createObjectURL(new Blob([body], { type }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function ago(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 90) return `${seconds}s ago`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 90) return `${minutes}m ago`;
+  return `${Math.round(minutes / 60)}h ago`;
+}
 
 export function Dashboard({ initialMint, initialWindow }: { initialMint?: string; initialWindow?: string }) {
   const [mint, setMint] = useState(initialMint && isSolanaMint(initialMint) ? initialMint : CURATED_TOKENS[0]!.mint);
@@ -27,6 +52,17 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
   const [error, setError] = useState<string | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [markerTs, setMarkerTs] = useState<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    setMarkerTs(null);
+  }, [map]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -64,6 +100,7 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
         const body = (await response.json()) as MapResponse & { error?: string };
         if (!response.ok) throw new Error(body.error || "Could not build the map.");
         setMap(body);
+        setNow(Date.now());
         if (body.meta?.resolution) setResolution(body.meta.resolution);
         setPhase("ready");
       })
@@ -142,8 +179,14 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
           onSubmit={(event) => {
             event.preventDefault();
             const next = query.trim();
+            const curated = findCurated(next);
+            if (curated && !isSolanaMint(next)) {
+              setLookupError(null);
+              setMint(curated.mint);
+              return;
+            }
             if (!isSolanaMint(next)) {
-              setLookupError("Enter a Solana mint address (base58, 32–44 characters).");
+              setLookupError("Enter a curated symbol or name (PUMP, Solana, Jupiter…) or a Solana mint address (base58, 32–44 characters).");
               return;
             }
             setLookupError(null);
@@ -151,15 +194,23 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
           }}
         >
           <label className="block">
-            <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-muted">Custom mint</span>
+            <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-muted">Symbol, name, or mint</span>
             <input
               value={query}
+              list="curated-tokens"
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="So111… or any Solana mint"
+              placeholder="PUMP, Jupiter, or any Solana mint"
               spellCheck={false}
               className="mt-1 w-full min-w-[260px] border-b border-paper/30 bg-transparent py-1 font-mono text-sm outline-none placeholder:text-muted/60"
             />
           </label>
+          <datalist id="curated-tokens">
+            {CURATED_TOKENS.map((token) => (
+              <option key={token.mint} value={token.symbol}>
+                {token.name}
+              </option>
+            ))}
+          </datalist>
           <button type="submit" className="border border-paper/20 px-3 py-2 font-mono text-[11px] uppercase tracking-[0.14em] hover:border-acid">
             Look up
           </button>
@@ -182,8 +233,33 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
             </button>
           ))}
         </div>
-        <div className="flex gap-4 font-mono text-[11px] uppercase tracking-[0.16em]">
-          <button type="button" className="text-muted hover:text-paper" onClick={() => setShareOpen(true)} disabled={!showMap}>
+        <div className="flex flex-wrap justify-end gap-4 font-mono text-[11px] uppercase tracking-[0.16em]">
+          <button
+            type="button"
+            className="text-muted hover:text-paper disabled:opacity-40"
+            onClick={() => setAttempt((current) => current + 1)}
+            disabled={phase === "loading"}
+            title="Re-run the analysis. Finished analyses are reused for up to 30 seconds to protect the data quota."
+          >
+            Refresh
+          </button>
+          <button
+            type="button"
+            className="text-muted hover:text-paper disabled:opacity-40"
+            disabled={!showMap || !map}
+            onClick={() => map && download(exportFileName(map, "csv"), "text/csv", mapToCsv(map))}
+          >
+            CSV
+          </button>
+          <button
+            type="button"
+            className="text-muted hover:text-paper disabled:opacity-40"
+            disabled={!showMap || !map}
+            onClick={() => map && download(exportFileName(map, "json"), "application/json", JSON.stringify(map, null, 2))}
+          >
+            JSON
+          </button>
+          <button type="button" className="text-muted hover:text-paper disabled:opacity-40" onClick={() => setShareOpen(true)} disabled={!showMap}>
             Share
           </button>
           <Link href="/methodology" className="text-muted hover:text-paper">
@@ -191,6 +267,14 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
           </Link>
         </div>
       </div>
+
+      {phase === "ready" && map?.meta?.generatedAt ? (
+        <p className="mt-3 font-mono text-[11px] text-muted">
+          Last analysis {formatTs(Math.floor(map.meta.generatedAt / 1000))} · {ago(now - map.meta.generatedAt)}
+          {map.meta.cacheSeconds ? ` · server reuses results for ${map.meta.cacheSeconds}s` : ""}
+          {now - map.meta.generatedAt > STALE_AFTER_MS ? <span className="ml-2 text-amber">Stale: press Refresh</span> : null}
+        </p>
+      ) : null}
 
       <section className="mt-8" aria-busy={phase === "loading"}>
         {phase === "loading" ? (
@@ -253,6 +337,8 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
 
         {showMap && map?.meta && map.series && map.pairwise && map.events ? (
           <div className="space-y-12">
+            <Insight map={map} symbol={symbol} />
+
             <section>
               <SectionKicker
                 kicker="Venue leader"
@@ -281,18 +367,48 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
             </section>
 
             <section>
-              <SectionKicker kicker="Pairwise" title="Lead–lag heatmap" aside="Signed lag and score" />
-              <Heatmap venues={sectionVenues} ll={map.pairwise.ll} lagSeconds={map.pairwise.lagSeconds} />
+              <SectionKicker kicker="Transparency" title="Model diagnostics" aside="Checks, variability, limits" />
+              <Diagnostics map={map} />
             </section>
 
             <section>
-              <SectionKicker kicker="Tape" title="Prices and the reference spread" aside="Shared crosshair" />
-              <PriceSpread series={map.series} venues={sectionVenues} />
+              <SectionKicker kicker="Pairwise" title="Lead–lag heatmap" aside="Signed lag, score, correlation" />
+              <Heatmap
+                venues={sectionVenues}
+                ll={map.pairwise.ll}
+                lagSeconds={map.pairwise.lagSeconds}
+                peakCorr={map.pairwise.peakCorr}
+                weak={map.pairwise.weak}
+                threshold={map.meta.corrThreshold}
+              />
+            </section>
+
+            <section id="tape" className="scroll-mt-6">
+              <SectionKicker kicker="Tape" title="Prices and the reference spread" aside="Amber ticks mark replay events" />
+              <PriceSpread
+                series={map.series}
+                venues={sectionVenues}
+                eventTs={map.events.map((event) => event.ts)}
+                markerTs={markerTs}
+              />
             </section>
 
             <section>
               <SectionKicker kicker="Replay" title="Who moved first" aside="Largest jumps in the window" />
-              <EventReplay events={map.events} venues={sectionVenues} />
+              <EventReplay
+                events={map.events}
+                venues={sectionVenues}
+                barSeconds={map.meta.resolution.barSeconds}
+                onShowOnChart={(ts) => {
+                  setMarkerTs(ts);
+                  document.getElementById("tape")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                }}
+              />
+            </section>
+
+            <section>
+              <SectionKicker kicker="CoinGecko Analyst" title="Resolution Challenge" aside="1s vs 15s vs 60s, same candles" />
+              <ResolutionChallenge mint={mint} symbol={symbol} analyst={analyst} />
             </section>
           </div>
         ) : null}
@@ -307,6 +423,7 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
           symbol={symbol}
           venues={sectionVenues}
           status={map.status}
+          meta={map.meta}
         />
       ) : null}
     </div>

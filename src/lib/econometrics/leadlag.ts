@@ -10,6 +10,10 @@ export type LeadLag = {
   bestLag: number[][];
   /** LL[i][j] = Σ_{k>0} ρ_ij(k)² − Σ_{k>0} ρ_ji(k)². Positive means i leads j. */
   ll: number[][];
+  /** peakCorr[i][j] is the signed cross-correlation at `bestLag[i][j]` (diagonal 1). */
+  peakCorr: number[][];
+  /** Returns used per pair, so callers can judge the white-noise band (≈ 2/√len). */
+  sampleSize: number;
 };
 
 /**
@@ -43,6 +47,7 @@ export function xcorrLeadLag(logP: Mat, maxLag: number): LeadLag {
 
   const leadMass = Array.from({ length: n }, () => new Array<number>(n).fill(0));
   const bestLag = Array.from({ length: n }, () => new Array<number>(n).fill(0));
+  const peakCorr: number[][] = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)));
 
   for (let i = 0; i < n; i++) {
     for (let j = 0; j < n; j++) {
@@ -73,6 +78,7 @@ export function xcorrLeadLag(logP: Mat, maxLag: number): LeadLag {
         }
       }
       bestLag[i][j] = bestAt - maxLag;
+      peakCorr[i][j] = cc[bestAt] ?? 0;
     }
   }
 
@@ -83,7 +89,7 @@ export function xcorrLeadLag(logP: Mat, maxLag: number): LeadLag {
     const total = row.reduce((sum, value) => sum + value, 0);
     return n > 1 ? total / (n - 1) : 0;
   });
-  return { score, bestLag, ll };
+  return { score, bestLag, ll, peakCorr, sampleSize: len };
 }
 
 export function maxLagFor(barSeconds: number): number {

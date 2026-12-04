@@ -169,3 +169,13 @@ export function quoteIsComparable(_name: string, quoteMint: string, baseMint: st
   if (quoteMint === baseMint) return false;
   return true;
 }
+
+/** Curated token whose symbol or name matches the query (exact first, then prefix / substring), case-insensitively. */
+export function findCurated(query: string): TokenSummary | undefined {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return undefined;
+  return (
+    CURATED_TOKENS.find((token) => token.symbol.toLowerCase() === needle || token.name.toLowerCase() === needle) ??
+    CURATED_TOKENS.find((token) => token.symbol.toLowerCase().startsWith(needle) || token.name.toLowerCase().includes(needle))
+  );
+}

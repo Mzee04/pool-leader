@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { errorResponse } from "@/lib/http";
 import { buildMap } from "@/lib/map";
+import { clientKey, RateLimiter } from "@/lib/rate-limit";
 import { isSolanaMint } from "@/lib/tokens";
 import { cacheHeadersFor, isWindowId } from "@/lib/sampling";
 
@@ -18,8 +19,18 @@ const Query = z.object({
   res: z.literal("auto").default("auto"),
 });
 
+/** Analyses are cached server-side and at the CDN; this only stops one client hammering cold keys. */
+const limiter = new RateLimiter(30, 60_000);
+
 export async function GET(request: Request) {
   try {
+    const gate = limiter.check(clientKey(request), Date.now());
+    if (!gate.ok) {
+      return NextResponse.json(
+        { error: `Too many analyses from this connection. Try again in ${gate.retryAfter}s.` },
+        { status: 429, headers: { "Retry-After": String(gate.retryAfter) } },
+      );
+    }
     const url = new URL(request.url);
     const rawWindow = url.searchParams.get("window") ?? undefined;
     const query = Query.parse({

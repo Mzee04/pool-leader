@@ -110,6 +110,43 @@ export default function MethodologyPage() {
         </p>
       </Section>
 
+      <Section title="Reporting rules added for transparency">
+        <p>
+          <strong>Weak correlations.</strong> A heatmap lag is shown only when |ρ| at that lag is at least the larger of
+          0.05 and 2/√N, the approximate 95% band for white noise with N returns. Below that the cell says “weak” and
+          shows ρ instead of a lag.
+        </p>
+        <p>
+          <strong>Sampling variability.</strong> The bars are cut into three contiguous sub-windows and the model is
+          re-estimated on each. The spread of those midpoints is a rough read on how much the share moved through the
+          window. It is not a confidence interval, and it is separate from the ordering bounds.
+        </p>
+        <p>
+          <strong>Coverage.</strong> Grid coverage counts rows on the time grid. Traded-bar coverage (Activity) counts
+          bars with at least one trade; the rest carry the last close forward and are reported as stale.
+        </p>
+        <p>
+          <strong>Replay states.</strong> “Traded, below threshold” means the pool printed in the event window but never
+          moved 40% of the trigger jump on one bar. “No trade in window” means it printed nothing there.
+        </p>
+        <p>
+          <strong>Summary sentence.</strong> The headline compares the liquidity ranking with the information-share
+          ranking using the numbers on the page. When the leader’s bounds overlap any rival, it is described as first on
+          the midpoint, never as the winner.
+        </p>
+      </Section>
+
+      <Section title="Resolution Challenge">
+        <p>
+          With the Analyst key, the challenge reads the last finished hour of 1-second candles for every eligible pool,
+          fixes the pool set by the same 1-second activity rule as the map, and re-buckets those same candles into 15-
+          and 60-second bars (last close, summed volume). The model is fitted at each size on identical pools and
+          timestamps, and the page reports shares, ordering bounds, status, ranks, and the change in mean bound width.
+          If a resolution fails a gate, that failure is the result shown. Runs are cached for ten minutes and rate
+          limited per client so the Analyst quota cannot be drained.
+        </p>
+      </Section>
+
       <Section title="What this is not">
         <p>
           SOL-quoted pools inherit SOL/USD noise, so a SOL pair can look like its own venue even when the token’s dollar

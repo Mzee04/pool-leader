@@ -1,4 +1,6 @@
+import { Hint } from "@/components/Hint";
 import { formatShare, formatSigned, formatUsd } from "@/lib/format";
+import { GLOSSARY, geckoTerminalPool, solscanAccount } from "@/lib/links";
 import type { VenueResult } from "@/lib/types";
 
 function Whisker({ lo, hi, mid }: { lo: number; hi: number; mid: number }) {
@@ -34,13 +36,13 @@ export function Scoreboard({
           <tr className="font-mono text-[11px] uppercase tracking-[0.16em] text-muted">
             <th className="sticky left-0 z-20 w-14 min-w-14 bg-ink py-2 pr-2 font-medium">#</th>
             <th className="sticky left-14 z-20 min-w-40 bg-ink py-2 pr-3 font-medium">Venue</th>
-            <th className="py-2 pr-3 font-medium">IS mid</th>
-            <th className="w-40 py-2 pr-3 font-medium" title="Min and max over every Cholesky ordering. Not a confidence interval.">Ordering bounds</th>
-            <th className="py-2 pr-3 font-medium">GG CS</th>
-            <th className="py-2 pr-3 font-medium">Lead</th>
-            <th className="py-2 pr-3 font-medium">Activity</th>
-            <th className="py-2 pr-3 font-medium">Liquidity</th>
-            <th className="py-2 font-medium">|Spread|</th>
+            <th className="py-2 pr-3 font-medium"><Hint label="IS mid" text={GLOSSARY.isMid} /></th>
+            <th className="w-40 py-2 pr-3 font-medium"><Hint label="Ordering bounds" text={GLOSSARY.bounds} /></th>
+            <th className="py-2 pr-3 font-medium"><Hint label="GG CS" text={GLOSSARY.ggCs} /></th>
+            <th className="py-2 pr-3 font-medium"><Hint label="Lead" text={GLOSSARY.lead} /></th>
+            <th className="py-2 pr-3 font-medium"><Hint label="Activity" text={GLOSSARY.activity} /></th>
+            <th className="py-2 pr-3 font-medium"><Hint label="Liquidity" text={GLOSSARY.liquidity} /></th>
+            <th className="py-2 font-medium"><Hint label="|Spread|" text={GLOSSARY.spread} /></th>
           </tr>
         </thead>
         <tbody>
@@ -67,7 +69,26 @@ export function Scoreboard({
                     ) : null}
                   </div>
                   <p className="mt-1 font-mono text-xs text-muted">
-                    {venue.name} · {venue.address.slice(0, 4)}
+                    {venue.name} ·{" "}
+                    <a
+                      href={solscanAccount(venue.address)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline decoration-paper/30 underline-offset-2 hover:text-paper"
+                      title={`${venue.address} on Solscan`}
+                    >
+                      {venue.address.slice(0, 4)}…{venue.address.slice(-4)}
+                    </a>{" "}
+                    ·{" "}
+                    <a
+                      href={geckoTerminalPool(venue.address)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline decoration-paper/30 underline-offset-2 hover:text-paper"
+                      title="Pool page on GeckoTerminal"
+                    >
+                      chart
+                    </a>
                   </p>
                 </td>
                 <td className="py-4 pr-3 font-mono text-lg text-acid">{formatShare(venue.isMid)}</td>
@@ -94,6 +115,22 @@ export function Scoreboard({
           })}
         </tbody>
       </table>
+      <details className="mt-4 max-w-3xl border-t border-paper/10 pt-3 text-sm text-muted">
+        <summary className="cursor-pointer font-mono text-[11px] uppercase tracking-[0.16em] hover:text-paper">
+          What the columns mean
+        </summary>
+        <dl className="mt-3 space-y-2">
+          {Object.values(GLOSSARY).map((text) => {
+            const [term, ...rest] = text.split(": ");
+            return (
+              <div key={term}>
+                <dt className="inline font-mono text-xs text-paper">{term}</dt>
+                <dd className="inline"> — {rest.join(": ")}</dd>
+              </div>
+            );
+          })}
+        </dl>
+      </details>
       <p className="mt-3 max-w-3xl text-xs text-muted">
         Ordering bounds are the minimum and maximum Hasbrouck share across every Cholesky ordering of the pools. They
         measure ordering ambiguity, not sampling uncertainty, and are not confidence intervals.
