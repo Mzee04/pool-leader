@@ -31,6 +31,10 @@ export type PoolSummary = {
   volume24hUsd: number;
 };
 
+export type OmittedPool = PoolSummary & {
+  reason: "no_candles" | "missing_open" | "sparse_activity";
+};
+
 export type VenueResult = {
   dex: string;
   dexLabel: string;
@@ -86,6 +90,7 @@ export type MapResponse = {
   message?: string;
   token: TokenSummary;
   pools: PoolSummary[];
+  omitted?: OmittedPool[];
   venues: VenueResult[];
   status?: "leader" | "contested";
   pairwise?: {

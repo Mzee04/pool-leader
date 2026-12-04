@@ -4,7 +4,7 @@ import { selectPools, type RawPool } from "./filters";
 import { SOL_MINT } from "./tokens";
 import { buildPanel } from "./panel";
 import { whoMovedFirst } from "./events";
-import { samplingFor } from "./sampling";
+import { cacheControlFor, cacheHeadersFor, samplingFor } from "./sampling";
 import { discoveryStatus } from "./status";
 import type { Resolution } from "./types";
 
@@ -91,6 +91,7 @@ describe("panel and events", () => {
     const gappy = active.map((candle, i) => (i === 4 ? { ...candle, close: Number.NaN, volume: 0 } : candle));
     const panel = buildPanel([active, gappy, quiet], 60, 0.5);
     expect(panel.keep).toEqual([0, 1]);
+    expect(panel.dropped).toEqual([{ index: 2, reason: "sparse_activity" }]);
     expect(panel.logP).toHaveLength(10);
     expect(panel.logP[4]![1]).toBeCloseTo(Math.log(13), 8);
   });
@@ -100,6 +101,7 @@ describe("panel and events", () => {
     const right = left.map((candle) => ({ ...candle, close: candle.close + 0.1 }));
     const panel = buildPanel([left, [], right], 60, 0.5);
     expect(panel.keep).toEqual([0, 2]);
+    expect(panel.dropped).toEqual([{ index: 1, reason: "no_candles" }]);
     expect(panel.logP[0]).toHaveLength(2);
   });
 
@@ -162,3 +164,19 @@ describe("leader badge", () => {
     expect(discoveryStatus([0.6, 0.2, 0.05], [0.7, 0.35, 0.4], [0, 1, 2])).toBe("leader");
   });
 });
+
+describe("cdn cache headers", () => {
+  it("sets s-maxage and the Vercel CDN aliases so edge caching is not stripped", () => {
+    const publicFeed = cacheHeadersFor("geckoterminal");
+    expect(cacheControlFor("geckoterminal")).toBe(
+      "public, s-maxage=60, stale-while-revalidate=300",
+    );
+    expect(publicFeed["Cache-Control"]).toBe(cacheControlFor("geckoterminal"));
+    expect(publicFeed["CDN-Cache-Control"]).toBe(publicFeed["Cache-Control"]);
+    expect(publicFeed["Vercel-CDN-Cache-Control"]).toBe(publicFeed["Cache-Control"]);
+    expect(cacheControlFor("coingecko")).toBe(
+      "public, s-maxage=10, stale-while-revalidate=50",
+    );
+  });
+});
+

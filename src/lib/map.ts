@@ -57,7 +57,7 @@ function gated(
   reason: NonNullable<MapResponse["reason"]>,
   message: string,
 ): MapResponse {
-  return { gated: true, reason, message, token, pools, venues: [], meta: undefined };
+  return { gated: true, reason, message, token, pools, omitted: [], venues: [], meta: undefined };
 }
 
 function downsample(count: number, maxPoints: number): number[] {
@@ -156,8 +156,12 @@ async function computeMap(
 
   const keptPools = panel.keep.map((index) => selected.pools[index]!).filter(Boolean);
   const keptSummaries = keptPools.map(toSummary);
+  const omitted = panel.dropped.flatMap((item) => {
+    const pool = selected.pools[item.index];
+    return pool ? [{ ...toSummary(pool), reason: item.reason }] : [];
+  });
   if (keptPools.length < 2) {
-    return gated(token, pools, used, "inactive", INACTIVE);
+    return { ...gated(token, pools, used, "inactive", INACTIVE), omitted };
   }
 
   const order = panel.keep
@@ -168,12 +172,12 @@ async function computeMap(
   const orderedPools = order.map((item) => selected.pools[item.poolIndex]!);
 
   if (logP.length < MIN_OBS) {
-    return gated(token, keptSummaries, used, "short_sample", SHORT);
+    return { ...gated(token, keptSummaries, used, "short_sample", SHORT), omitted };
   }
 
   const discovery = discover(logP, used.barSeconds);
   if (!discovery.stable) {
-    return gated(token, keptSummaries, used, "unstable", UNSTABLE);
+    return { ...gated(token, keptSummaries, used, "unstable", UNSTABLE), omitted };
   }
   const n = orderedPools.length;
   const spreads = Array.from({ length: n }, () => new Array<number>(logP.length).fill(0));
@@ -250,6 +254,7 @@ async function computeMap(
     gated: false,
     token,
     pools,
+    omitted,
     venues,
     status,
     pairwise: { labels, ll: discovery.ll, lagBars: discovery.bestLag, lagSeconds },

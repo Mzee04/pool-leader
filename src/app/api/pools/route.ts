@@ -3,10 +3,9 @@ import { z } from "zod";
 
 import { errorResponse } from "@/lib/http";
 import { listPools } from "@/lib/map";
-import { cacheControlFor } from "@/lib/sampling";
+import { cacheHeadersFor } from "@/lib/sampling";
 
 export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const Query = z.object({
@@ -19,7 +18,7 @@ export async function GET(request: Request) {
     const query = Query.parse({ token: url.searchParams.get("token") ?? "" });
     const listed = await listPools(query.token);
     return NextResponse.json(listed, {
-      headers: { "Cache-Control": cacheControlFor(listed.resolution.source) },
+      headers: cacheHeadersFor(listed.resolution.source),
     });
   } catch (error) {
     return errorResponse(error);

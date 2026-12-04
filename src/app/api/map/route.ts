@@ -3,10 +3,9 @@ import { z } from "zod";
 
 import { errorResponse } from "@/lib/http";
 import { buildMap } from "@/lib/map";
-import { cacheControlFor, isWindowId } from "@/lib/sampling";
+import { cacheHeadersFor, isWindowId } from "@/lib/sampling";
 
 export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const Query = z.object({
@@ -27,7 +26,7 @@ export async function GET(request: Request) {
     const map = await buildMap(query.token, query.window);
     const source = map.meta?.resolution.source ?? "geckoterminal";
     return NextResponse.json(map, {
-      headers: { "Cache-Control": cacheControlFor(source) },
+      headers: cacheHeadersFor(source),
     });
   } catch (error) {
     return errorResponse(error);

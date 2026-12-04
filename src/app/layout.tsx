@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { IBM_Plex_Mono, IBM_Plex_Sans, Newsreader } from "next/font/google";
 
 import { Footer } from "@/components/Footer";
+import { siteUrl } from "@/lib/site";
 
 import "./globals.css";
 
@@ -27,12 +28,8 @@ const mono = IBM_Plex_Mono({
   display: "swap",
 });
 
-const site =
-  process.env.NEXT_PUBLIC_SITE_URL ??
-  (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "http://localhost:3000");
-
 export const metadata: Metadata = {
-  metadataBase: new URL(site),
+  metadataBase: new URL(siteUrl()),
   title: "Pool Leader",
   description:
     "Which Solana pool discovers the price? Hasbrouck information share and lead-lag across DEX venues, from CoinGecko on-chain candles.",

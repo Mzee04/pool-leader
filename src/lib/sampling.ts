@@ -67,3 +67,17 @@ export function cacheControlFor(source: Resolution["source"]): string {
   const fresh = source === "coingecko" ? 10 : 60;
   return `public, s-maxage=${fresh}, stale-while-revalidate=${fresh * 5}`;
 }
+
+/**
+ * Vercel overwrites `Cache-Control` on dynamic serverless routes, which left
+ * production responses as bare `public` and dropped `s-maxage`. Set the CDN
+ * variants so the edge actually honours the TTL.
+ */
+export function cacheHeadersFor(source: Resolution["source"]): Record<string, string> {
+  const value = cacheControlFor(source);
+  return {
+    "Cache-Control": value,
+    "CDN-Cache-Control": value,
+    "Vercel-CDN-Cache-Control": value,
+  };
+}
