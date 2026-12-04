@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { formatLag, formatTs } from "@/lib/format";
-import { crossingStep, venueStateAt } from "@/lib/replay";
+import { crossingStep, stepAt, venueStateAt } from "@/lib/replay";
 import { VENUE_COLORS } from "@/lib/tokens";
 import type { MoveEvent, VenueResult } from "@/lib/types";
 
@@ -31,6 +31,8 @@ export function EventReplay({
   const [selected, setSelected] = useState(0);
   const [step, setStep] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const stepRef = useRef(0);
+  stepRef.current = step;
   const event = events[selected];
   const path = event?.path;
   const lastStep = Math.max(0, (path?.[0]?.length ?? 1) - 1);
@@ -48,15 +50,23 @@ export function EventReplay({
     setPlaying(false);
   }, [selected, path, lastStep]);
 
+  // Each play run is timed from its own start, so every step is shown for exactly STEP_MS.
+  const run = useRef<{ startedAt: number; base: number } | null>(null);
   useEffect(() => {
-    if (!playing) return;
-    if (step >= lastStep) {
-      setPlaying(false);
+    if (!playing) {
+      run.current = null;
       return;
     }
-    const timer = setTimeout(() => setStep((current) => Math.min(lastStep, current + 1)), STEP_MS);
-    return () => clearTimeout(timer);
-  }, [playing, step, lastStep]);
+    run.current = { startedAt: performance.now(), base: stepRef.current };
+    const timer = setInterval(() => {
+      const started = run.current;
+      if (!started) return;
+      const next = stepAt(started.base, performance.now() - started.startedAt, STEP_MS, lastStep);
+      setStep((current) => (current === next ? current : next));
+      if (next >= lastStep) setPlaying(false);
+    }, 50);
+    return () => clearInterval(timer);
+  }, [playing, lastStep]);
 
   if (!events.length || !event) {
     return <p className="text-sm text-muted">No distinct jumps in this window.</p>;
@@ -124,7 +134,10 @@ export function EventReplay({
                 className="border border-paper/20 px-3 py-1.5 hover:border-acid"
                 onClick={() => {
                   setStep(0);
-                  setPlaying(true);
+                  stepRef.current = 0;
+                  // Already playing: restart the clock from the first step; otherwise start a run.
+                  if (run.current) run.current = { startedAt: performance.now(), base: 0 };
+                  else setPlaying(true);
                 }}
               >
                 Replay

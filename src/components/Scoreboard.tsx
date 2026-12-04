@@ -1,5 +1,7 @@
 import { Hint } from "@/components/Hint";
+import { Tip } from "@/components/Tip";
 import { formatShare, formatSigned, formatUsd } from "@/lib/format";
+import { activityTip, boundsTip, ggTip, isMidTip, leadTip, liquidityTip, spreadTip } from "@/lib/tooltips";
 import { GLOSSARY, geckoTerminalPool, solscanAccount } from "@/lib/links";
 import type { VenueResult } from "@/lib/types";
 
@@ -94,24 +96,36 @@ export function Scoreboard({
                     </a>
                   </p>
                 </td>
-                <td className="py-4 pr-3 font-mono text-lg text-acid">{formatShare(venue.isMid)}</td>
+                <td className="py-4 pr-3 font-mono text-lg text-acid">
+                  <Tip text={isMidTip(venue)}>{formatShare(venue.isMid)}</Tip>
+                </td>
                 <td className="py-4 pr-3">
-                  <Whisker lo={venue.isLo} hi={venue.isHi} mid={venue.isMid} />
-                  <p className="mt-1 font-mono text-[11px] text-muted">
-                    {formatShare(venue.isLo)} – {formatShare(venue.isHi)}
-                  </p>
+                  <Tip as="div" text={boundsTip(venue)}>
+                    <Whisker lo={venue.isLo} hi={venue.isHi} mid={venue.isMid} />
+                    <p className="mt-1 font-mono text-[11px] text-muted">
+                      {formatShare(venue.isLo)} – {formatShare(venue.isHi)}
+                    </p>
+                  </Tip>
                 </td>
                 <td className={`py-4 pr-3 font-mono ${venue.ggCs < 0 ? "text-rose" : "text-paper"}`}>
-                  {formatSigned(venue.ggCs, 2).replace("+", "")}
-                  {!ggReliable ? <span className="text-amber"> †</span> : null}
+                  <Tip text={ggTip(venue, ggReliable)}>
+                    {formatSigned(venue.ggCs, 2).replace("+", "")}
+                    {!ggReliable ? <span className="text-amber"> †</span> : null}
+                  </Tip>
                 </td>
                 <td className={`py-4 pr-3 font-mono ${venue.leadScore >= 0 ? "text-sea" : "text-rose"}`}>
-                  {formatSigned(venue.leadScore, 2)}
+                  <Tip text={leadTip(venue)}>{formatSigned(venue.leadScore, 2)}</Tip>
                 </td>
-                <td className="py-4 pr-3 font-mono">{formatShare(venue.activity)}</td>
-                <td className="py-4 pr-3 font-mono">{formatUsd(venue.liquidityUsd)}</td>
+                <td className="py-4 pr-3 font-mono">
+                  <Tip text={activityTip(venue)}>{formatShare(venue.activity)}</Tip>
+                </td>
+                <td className="py-4 pr-3 font-mono">
+                  <Tip text={liquidityTip(venue)}>{formatUsd(venue.liquidityUsd)}</Tip>
+                </td>
                 <td className="py-4 font-mono">
-                  {venue.address === refAddress ? "ref" : `${venue.meanAbsSpreadBps.toFixed(1)} bp`}
+                  <Tip text={spreadTip(venue, venue.address === refAddress)}>
+                    {venue.address === refAddress ? "ref" : `${venue.meanAbsSpreadBps.toFixed(1)} bp`}
+                  </Tip>
                 </td>
               </tr>
             );

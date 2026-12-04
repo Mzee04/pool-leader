@@ -441,6 +441,7 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
                 analyst={analyst && !fromSnapshot}
                 snapshot={challengeSnapshot}
                 snapshotOnly={fromSnapshot}
+                windowId={windowId}
               />
             </section>
 
@@ -520,16 +521,15 @@ export function Dashboard({ initialMint, initialWindow }: { initialMint?: string
         ) : null}
       </section>
 
-      {showMap && map && !fromSnapshot ? (
+      {showMap && map && map.share && !fromSnapshot ? (
         <ShareModal
           open={shareOpen}
           onClose={() => setShareOpen(false)}
           mint={mint}
           windowId={windowId}
           symbol={symbol}
-          venues={sectionVenues}
+          share={map.share}
           status={map.status}
-          meta={map.meta}
         />
       ) : null}
     </div>

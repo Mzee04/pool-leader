@@ -1,8 +1,10 @@
-/** Column label with a native tooltip and a dotted underline that signals it. */
+import { Tip } from "@/components/Tip";
+
+/** Column label with an on-screen explanation (hover, focus or tap) and a dotted underline that signals it. */
 export function Hint({ label, text }: { label: string; text: string }) {
   return (
-    <abbr title={text} className="cursor-help no-underline decoration-dotted underline-offset-4 [text-decoration-line:underline]">
+    <Tip text={text} className="decoration-dotted underline-offset-4 [text-decoration-line:underline]">
       {label}
-    </abbr>
+    </Tip>
   );
 }

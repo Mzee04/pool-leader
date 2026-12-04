@@ -101,3 +101,9 @@ export function formatAgo(ms: number): string {
   const hours = Math.round(minutes / 60);
   return hours < 48 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
 }
+
+/** Reminder shown beside the challenge button when the page's window is not the hour the challenge always uses. */
+export function challengeWindowNote(windowId: string): string | null {
+  if (windowId === "1h") return null;
+  return `The challenge always uses the latest finished hour of 1-second candles, whatever window is selected (${windowId.toUpperCase()} here). It does not re-run the ${windowId.toUpperCase()} analysis above.`;
+}
